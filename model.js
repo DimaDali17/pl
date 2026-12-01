@@ -1272,16 +1272,16 @@ async function buildModel(textsOverride){
         });
 
         /* Штуки */
-        if(typ==='Выручка') o.salesQty+=qty;
+        if(typ==='Выручка'||typ==='Сумма реализации') o.salesQty+=qty;
         if(typ==='Логистика') o.orderQty+=qty;
 
         /* Рубли — единая цепочка по ТИПУ начисления (PBI-совместимо).
            buck — только пометка «куда легла строка» для построчного просмотра,
            на арифметику не влияет. */
         let buck='';
-        if(typ==='Выручка'){ o.salesRub+=s; buck='Выручка'; }
+        if(typ==='Выручка'||typ==='Сумма реализации'){ o.salesRub+=s; buck='Выручка'; }
         else if(typ==='Баллы за скидки'){ o.bonusRub+=s; buck='Баллы'; }
-        else if(typ==='Возврат выручки'){ o.returnRub+=s; buck='Возврат выручки'; }
+        else if(typ==='Возврат выручки'||typ==='Возврат суммы реализации'){ o.returnRub+=s; buck='Возврат выручки'; }
         else if(typ==='Программы партнёров'){ o.partnerRub+=s; buck='Партнёры'; }
         else if(typ==='Вознаграждение за продажу'||typ==='Возврат вознаграждения'){ o.kom+=s; buck='Комиссия'; }
         else if(OZ_LOG_TYPES.has(typ)){ o.log+=s; buck='Логистика'; }
