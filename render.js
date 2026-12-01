@@ -100,9 +100,10 @@ function activeCols(){ return COLS; }
 function nbAdjustOz(v){
   if(!v) return v;
   const R=v.taxBase;
+  const zakr=v.vyks?Math.round(R/v.vyks*v.zaks):0; /* заказ в той же базе без баллов */
   const kom=v.komNom-v.bonus;                 /* реальная комиссия */
   return Object.assign({},v,{
-    vykr:R,
+    vykr:R, zakr, srchek:DIV(zakr,v.zaks),
     cena:DIV(R,v.vyks),
     kom:kom, komP:DIV(kom,R),
     drl:DIV(v.dost,R), drr:DIV(v.rek,R),
