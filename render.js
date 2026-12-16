@@ -92,16 +92,16 @@ function ensureOzBtn(){
 function activeCols(){ return COLS; }
 
 /* Пересчёт одной строки P&L на «выручку без баллов» для Ozon.
-   База R = taxBase = Выручка + Возврат + Программы партнёров (баллы исключены).
+   База R = Выручка с баллами − Баллы (партнёры остаются).
    Комиссия показывается реальной = Вознаграждение − Баллы (партнёры остаются в
    выручке, поэтому из комиссии их НЕ вычитаем). Суммы в ₽ (Пр.Опер, Пр.Факт и
    все расходы) не меняются: баллы уходят и из выручки, и из комиссии — прибыль
    та же, а таблица сходится. Меняются только выручка, комиссия и проценты. */
 function nbAdjustOz(v){
   if(!v) return v;
-  const R=v.taxBase;
+  const R=v.vykr-v.bonus; // из одной округлённой суммы, как в Консолид
   const zakr=v.vyks?Math.round(R/v.vyks*v.zaks):0; /* заказ в той же базе без баллов */
-  const kom=v.komNom-v.bonus;                 /* реальная комиссия */
+  const kom=v.kom-v.bonus;                 /* реальная комиссия */
   return Object.assign({},v,{
     vykr:R, zakr, srchek:DIV(zakr,v.zaks),
     cena:DIV(R,v.vyks),
@@ -215,10 +215,10 @@ function render(){
   const yoy2= prvYTD? (curYTD-prvYTD)/Math.abs(prvYTD):null;
   const perLabel = `к ${y-1} (янв–${MONTHS[lastFull-1].slice(0,3).toLowerCase()})`;
   const kpi=[
-    {l:'Выручка (Выкуп,руб)',v:fi(tot.v.vykr)},
+    {l:'Выручка (Выкуп,руб)',v:fi(tot.v.vykr),c:'neutral'},
     {l:'Прибыль.Факт (асс.)',v:fi(tot.v.pribFact),c:tot.v.pribFact>=0?'g':'r',d:yoy2!=null?`<span class="${yoy2>=0?'du':'dd'}">${yoy2>=0?'▲':'▼'} ${fp1(Math.abs(yoy2))}</span> ${perLabel}`:''},
     {l:'Рентабельность (асс.)',v:fp(tot.v.pribFactP),c:tot.v.pribFactP>=0?'g':'r'},
-    {l:'Выкуп %',v:fp(tot.v.vkp)}
+    {l:'Выкуп %',v:fp(tot.v.vkp),c:'g'}
   ];
   document.getElementById('kpi').innerHTML=kpi.map(k=>`<div class="mc"><div class="ml">${k.l}</div><div class="mv ${k.c||''}">${k.v}</div>${k.d?`<div class="md">${k.d}</div>`:''}</div>`).join('');
   document.getElementById('matrixTtl').textContent = grpMode==='ym'?'P&L за всё время (по месяцам)':grpMode==='month'?'P&L по месяцам':grpMode==='predmet'?'P&L по предметам':'P&L по артикулам';
@@ -226,56 +226,91 @@ function render(){
   const ymLbl=(grpMode==='ym')?('вся история'+(selMonths.size&&selMonths.size<12
       ?' · только '+[...selMonths].sort((a,b)=>a-b).map(m=>MONTHS[m-1].slice(0,3)).join(','):'')):'';
   const ordLbl=(typeof byOrder!=='undefined'&&byOrder&&curCo!=='OZON')?' · по дате заказа':'';
-  const ozLbl=((curCo==='OZON')&&typeof noBonus!=='undefined'&&noBonus)?' · выручка без баллов':'';
+  const ozLbl=curCo==='CONS'?' · Ozon без баллов':((curCo==='OZON')&&typeof noBonus!=='undefined'&&noBonus)?' · выручка без баллов':'';
   document.getElementById('matrixSub').textContent=(ymLbl||(y?`год ${y}${msLbl}`:`за всё время${msLbl}`))+(q?' · '+q:'')+ordLbl+ozLbl;
   updateFilterInfo();
 
   scheduleFit();                       /* вписать таблицу в ширину экрана */
-  if(!window._fitBound){ window._fitBound=true; window.addEventListener('resize',scheduleFit); }
+
 }
 
-/* ═══════════ АВТО-ВПИСЫВАНИЕ ТАБЛИЦЫ P&L В ШИРИНУ ЭКРАНА ═══════════
-   При добавлении колонок («без Баллов», «+ прошлый год») таблица становится
-   шире экрана. Вместо горизонтального скролла ПРОПОРЦИОНАЛЬНО уменьшаем всю
-   таблицу через CSS zoom. Нижний предел — 90%: если и в него не влезли,
-   оставляем обычный горизонтальный скролл (штатный overflow обёртки .sw).
-   Почему zoom, а не transform:scale — zoom ужимает и раскладку тоже, поэтому
-   не остаётся пустоты снизу и не ломается вертикальный скролл в срезе «Артикул». */
-const FIT_MIN=0.90;
-
-/* Чистая арифметика масштаба (вынесена, чтобы её можно было тестировать):
-   natW — натуральная ширина таблицы, avail — доступная ширина обёртки. */
-function fitScale(natW, avail, MIN){
-  MIN = MIN||FIT_MIN;
-  if(!natW || !avail) return {scale:1, mode:'none'};   /* нечего мерить */
-  const s = avail/natW;
-  if(s >= 1)   return {scale:1,   mode:'none'};         /* влезает как есть */
-  if(s >= MIN) return {scale:s,   mode:'fit'};          /* ужимаем и влезает */
-  return {scale:MIN, mode:'scroll'};                    /* упёрлись в предел → скролл */
+/* Все таблицы вписываются по своей естественной ширине. При слишком
+   узком экране — карточки строк с подписями, а не боковой скролл
+   или крошечный шрифт. Сохраняются исходные ячейки, итоги и сортировка. */
+const FIT_MIN=0.76;
+function fitScale(natW,avail,min=FIT_MIN){
+  if(!natW||!avail)return {scale:1,mode:'none'};
+  const s=avail/natW;
+  return s>=1?{scale:1,mode:'none'}:s>=min?{scale:s,mode:'fit'}:{scale:1,mode:'cards'};
 }
-
-function fitMatrix(){
-  const mx=document.getElementById('matrix');
-  if(!mx) return;
-  const wrap=(mx.closest&&mx.closest('.sw'))||mx.parentNode;
-  if(!wrap) return;
-
-  mx.style.zoom='';                        /* сброс перед замером натуральной ширины */
-  const natW=mx.scrollWidth;               /* ширина таблицы как есть */
-  const avail=wrap.clientWidth;            /* сколько места на экране */
-
-  const {scale,mode}=fitScale(natW, avail, FIT_MIN);
-  /* mode==='none'  → влезает, zoom не нужен (сброшено выше)
-     mode==='fit'   → ужимаем zoom'ом, горизонтальный скролл пропадает сам
-     mode==='scroll'→ даже при 90% не влезло: ужимаем до 90%, остальное — штатный
-                      горизонтальный скролл обёртки .sw (overflow-x:auto из CSS) */
-  mx.style.zoom = (mode==='none') ? '' : scale;
+function labelTableCells(tb){
+  const head=tb.tHead?.rows[0];if(!head)return;
+  const labels=[...head.cells].map(th=>th.textContent.replace(/[▲▼]\s*$/,'').trim());
+  const profitName=/^(?:Пр\s*\.?\s*(?:Факт|Опер)|Прибыль|Чистая прибыль|Ф%|Оп%|YTD)/i;
+  for(const body of tb.tBodies)for(const row of body.rows){
+    const rowProfit=profitName.test(row.cells[0]?.textContent.trim()||'');
+    [...row.cells].forEach((td,i)=>{
+      if(!i)return;
+      const title=labels[i]||'';td.dataset.label=title;
+      td.classList.remove('money-positive','money-negative','order-value','revenue-value','buyout-value');
+      if(rowProfit||profitName.test(title)){
+        const n=sortVal(td);
+        if(n!==null)td.classList.add(n<0?'money-negative':'money-positive');
+      }else if(/^Заказ/i.test(title))td.classList.add('order-value');
+      else if(/^Выручка/i.test(title)||(/^Выкуп.*руб/i.test(title)&&curTab!=='rev'))td.classList.add('revenue-value');
+      else if(/^Выкуп/i.test(title)&&!/[%]|шт.*руб/i.test(title))td.classList.add('buyout-value');
+    });
+  }
 }
-
-let _fitRAF=null;
+function fitAllTables(){
+  const tables=[...document.querySelectorAll('.sw > table')].filter(tb=>tb.getClientRects().length);
+  // Сначала сбросить ширину/zoom у всех, затем один проход замеров.
+  for(const tb of tables){
+    tb.parentElement.classList.remove('table-cards');
+    labelTableCells(tb);
+    tb.style.zoom='';
+  }
+  const sizes=tables.map(tb=>({tb,avail:Math.max(1,tb.parentElement.parentElement.clientWidth-4),natW:Math.ceil(tb.getBoundingClientRect().width)}));
+  for(const {tb,avail,natW} of sizes){
+    const fit=fitScale(natW,avail);
+    if(fit.mode==='cards'){
+      tb.parentElement.classList.add('table-cards');
+    }else if(fit.mode==='fit'){
+      tb.style.zoom=fit.scale;
+      // Guard against layout rounding and differing font metrics.
+      const actual=tb.getBoundingClientRect().width;
+      if(actual>avail+.5){
+        const scale=fit.scale*avail/actual;
+        if(scale<FIT_MIN){tb.style.zoom='';tb.parentElement.classList.add('table-cards');}
+        else tb.style.zoom=scale;
+      }
+    }
+  }
+  checkPlotLabels();
+}
+/* Final physical check after font loading; priority is already encoded
+   in SVG text order. Remove only labels that actually collide. */
+function checkPlotLabels(){
+  for(const svg of document.querySelectorAll('.plot')){
+    if(!svg.getClientRects().length)continue;
+    const used=[];
+    const labels=[...svg.querySelectorAll('.data-label')];
+    for(const label of labels)label.style.display='';
+    for(const label of labels){
+      const b=label.getBBox(),box={left:b.x-1,right:b.x+b.width+1,top:b.y-1,bottom:b.y+b.height+1};
+      if(used.some(a=>a.left<box.right&&a.right>box.left&&a.top<box.bottom&&a.bottom>box.top))label.style.display='none';
+      else used.push(box);
+    }
+  }
+}
+let _fitRAF=null,_fitBound=false;
 function scheduleFit(){
-  if(_fitRAF)cancelAnimationFrame(_fitRAF);
-  _fitRAF=requestAnimationFrame(()=>{ _fitRAF=null; fitMatrix(); });
+  if(!_fitBound){
+    _fitBound=true;window.addEventListener('resize',scheduleFit);
+    if(document.fonts?.ready)document.fonts.ready.then(scheduleFit);
+  }
+  if(_fitRAF!==null)cancelAnimationFrame(_fitRAF);
+  _fitRAF=requestAnimationFrame(()=>{_fitRAF=null;fitAllTables();});
 }
 
 /* ═══════════ НАЧИСЛЕНИЯ OZON ПОСТРОЧНО ═══════════

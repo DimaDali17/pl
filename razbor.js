@@ -43,14 +43,14 @@ function chartWaterfall(k){
       col=(step.v>=0)?'var(--green)':'var(--red)';
     } else {
       run=step.v; x0=PADL; w=step.v*sc;
-      col=(step.t==='base')?'var(--blue)':'var(--green)';
+      col=step.l==='Розничная цена'||step.l==='Реализовано (выручка)'?'var(--chart-neutral)':step.v<0?'var(--red)':'var(--green)';
     }
     if(w<0){x0+=w;w=-w;}
     w=Math.max(w,1.5);
     const pct=k.rozn?Math.abs(step.v)/k.rozn*100:0;
     s+=`<text x="${PADL-8}" y="${y+16}" text-anchor="end" font-size="10.5" font-weight="700" fill="var(--ink2)">${step.l}</text>`
-     + `<rect x="${x0.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${BH}" rx="3" fill="${col}" opacity="${step.t==='sub'?0.55:0.75}"/>`
-     + `<text x="${(x0+w+7).toFixed(1)}" y="${y+16}" font-size="10" font-weight="700" fill="var(--ink2)">${fi(step.v)}</text>`
+     + `<rect x="${x0.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${BH}" rx="3" fill="${col}" opacity="${step.t==='sub'?0.55:step.t==='res'&&step.l!=='Реализовано (выручка)'?1:0.75}"/>`
+     + `<text x="${W-70}" y="${y+16}" text-anchor="end" font-size="10" font-weight="700" fill="var(--ink2)">${fi(step.v)}</text>`
      + `<text x="${W-4}" y="${y+16}" text-anchor="end" font-size="9.5" fill="var(--ink3)">${pct.toFixed(1).replace('.',',')}%</text>`;
     y+=BH+GAP;
   });
@@ -81,7 +81,7 @@ function renderRazbor(el,y,q,sM){
   if(!K.rozn){ el.innerHTML=rzStub(); return; }
   const per=sM.length<12?' · '+MONTHS[sM[0]-1]:'';
   const chart=chartCard(`Waterfall · ${y}${per}`,
-    legItem('var(--blue)','Розничная цена',.75)+legItem('var(--red)','Расходы / скидка',.55)+legItem('var(--green)','Итоги',.75),
+    legItem('var(--chart-neutral)','Розничная цена / выручка')+legItem('var(--red)','Расходы / скидка',.55)+legItem('var(--green)','Прибыль'),
     chartWaterfall(K));
   el.innerHTML=section(`Разбор по месяцам · ${y}`,
       `розничная → скидка МП → выручка → комиссия → логистика → налог → прибыль · комиссия ${fp1(K.komRoznP)} от розничной, ${fp1(K.komP)} от реализованной`,

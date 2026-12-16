@@ -11,7 +11,7 @@ function renderInsights(el,y,q){
      «от выручки»: рентабельность, доставка%, хранение%, ДРР, цена выкупа.
      Только чистый Ozon — не Консолидация (иначе из базы выпадет выручка WB). */
   const OZ=(typeof curCo!=='undefined'&&curCo==='OZON');
-  const ozAdj=m=>{ if(!OZ||!m)return m; const R=m.taxBase;
+  const ozAdj=m=>{ if(!OZ||!m)return m; const R=m.vykr-m.bonus;
     return Object.assign({},m,{ vykr:R, cena:DIV(R,m.vyks),
       pribFactP:DIV(m.pribFact,R), dostP:DIV(m.dost,R), hranP:DIV(m.hran,R),
       drrSa:DIV(m.rek,R), drr:DIV(m.rek,R) }); };
@@ -27,14 +27,14 @@ function renderInsights(el,y,q){
   const pr=preds.map(P0=>({p:P0,v:meas(y,[lastM],r=>predmetOf(r.paG)===P0&&searchOK(r)).pribFact})).sort((a,b)=>b.v-a.v);
   const top=pr.slice(0,3), bot=pr.filter(x=>x.v<0).slice(-3).reverse();
   const fixcpo=DIV(A.postAkr-A.acr,A.zaks);
-  const card=(l,v,d)=>`<div class="mc"><div class="ml">${l}</div><div class="mv" style="font-size:20px">${v}</div>${d?`<div class="md">${d}</div>`:''}</div>`;
+  const card=(l,v,d,c='')=>`<div class="mc"><div class="ml">${l}</div><div class="mv ${c}" style="font-size:20px">${v}</div>${d?`<div class="md">${d}</div>`:''}</div>`;
   const block=(ttl,lines,full)=>`<div class="insb${full?' full':''}"><div class="insh">${ttl}</div>${lines.map(t=>`<div class="insl">${t}</div>`).join('')}</div>`;
 
   el.innerHTML=`
-    <div class="sh"><div class="st">Инсайты · ${mName} ${y}</div><div class="sm2">последний завершённый месяц · пересказ таблиц и графиков (генерируется автоматически)${OZ?' · Ozon: выручка и проценты — без баллов':''}</div></div>
+    <div class="sh"><div class="st">Инсайты · ${mName} ${y}</div><div class="sm2">последний завершённый месяц · пересказ таблиц и графиков (генерируется автоматически)${OZ||curCo==='CONS'?' · Ozon: выручка и проценты — без баллов':''}</div></div>
     <div class="mg" style="margin-bottom:16px">
-      ${card(OZ?'Выручка (без баллов)':'Выручка (Выкуп,руб)',fi(A.vykr),`м/м ${ar(A.vykr,P.vykr)} · г/г ${ar(A.vykr,Yq.vykr)}`)}
-      ${card('Прибыль.Факт (асс.)',fi(A.pribFact),`м/м ${ar(A.pribFact,P.pribFact)} · г/г ${ar(A.pribFact,Yq.pribFact)}`)}
+      ${card(OZ?'Выручка (без баллов)':'Выручка (Выкуп,руб)',fi(A.vykr),`м/м ${ar(A.vykr,P.vykr)} · г/г ${ar(A.vykr,Yq.vykr)}`,'neutral')}
+      ${card('Прибыль.Факт (асс.)',fi(A.pribFact),`м/м ${ar(A.pribFact,P.pribFact)} · г/г ${ar(A.pribFact,Yq.pribFact)}`,A.pribFact<0?'r':'g')}
       ${card('Рентабельность',fp(A.pribFactP),`м/м ${pp(A.pribFactP,P.pribFactP)}`)}
       ${card('Выкупаемость',fp(A.vkp),`м/м ${pp(A.vkp,P.vkp)}`)}
     </div>

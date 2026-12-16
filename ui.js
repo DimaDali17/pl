@@ -24,6 +24,15 @@ function askPassword(msg){
 }
 function submitPass(){ const i=document.getElementById('passInp'); if(i){setPass(i.value.trim()); load();} }
 
+/* В CONS только Ozon переводится в базу без баллов. Вычитаем одну и
+   ту же сумму из валовой выручки и номинальной комиссии: чистая и
+   операционная прибыль сохраняются рубль в рубль, WB не меняется. */
+function ozonWithoutPointsRow(r){
+  const points=Number(r.bonus)||0;
+  const revenue=(Number(r.vykr)||0)-points;
+  return {...r,vykr:revenue,kom:(Number(r.kom)||0)-points,
+          zakr:r.vyks?Math.round(revenue/r.vyks*r.zaks):0};
+}
 async function load(){
   const btn=document.getElementById('reloadBtn'); if(btn)btn.disabled=true;
   const ph=document.getElementById('placeholder');
@@ -39,7 +48,7 @@ async function load(){
 
     M.co=j.co;
     M.co.CONS={
-      ob:   (j.co.EF?.ob||[]).concat(j.co.EZFR?.ob||[], j.co.OZON?.ob||[]),
+      ob:   (j.co.EF?.ob||[]).concat(j.co.EZFR?.ob||[], (j.co.OZON?.ob||[]).map(ozonWithoutPointsRow)),
       acr:  j.co.EF?.acr  ||[],
       postR:j.co.EF?.postR||[],
     };

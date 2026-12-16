@@ -59,42 +59,76 @@ function niceCeil(x){ x=Math.abs(x); if(!isFinite(x)||x<=0)return 1;
 /* пропорциональный график: столбцы (левая шкала) + линия (правая шкала).
    Оси подписаны, шкалы размечены (5 делений с ценой деления), метки значений — каждая 5-я + последняя.
    o.leftTitle / o.rightTitle — подписи осей; o.barFmt / o.lineFmt — формат столбцов / линии. */
-function chartBL(labels,bars,line,o){
-  o=o||{}; const n=labels.length,W=n>20?1120:800,H=255,pL=58,pR=58,pT=25,pB=34,iw=W-pL-pR,ih=H-pT-pB,bw=iw/Math.max(1,n);
-  const maxB=niceCeil(Math.max(1,...bars.map(v=>Math.abs(v)||0)));
-  const lv=line.filter(v=>isFinite(v)&&v>0); const hasLine=lv.length>0;
-  let maxL=niceCeil(lv.length?Math.max(...lv):1); if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
-  const bwid=Math.min(bw*0.54,44),bx=i=>pL+bw*i+(bw-bwid)/2,by=v=>pT+ih-(Math.max(0,v)/maxB*ih);
-  const lx=i=>pL+bw*i+bw*0.5,ly=v=>pT+ih-(Math.min(Math.max(v,0),maxL)/maxL*ih);
-  const bc=o.barColor||'var(--blue)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
-  const lt=o.leftTitle||'',rt=o.rightTitle||'';
-  /* последняя реальная точка (не хвостовые нули) — её метку показываем всегда */
-  let lastB=-1; bars.forEach((v,i)=>{ if(Math.abs(v))lastB=i; });
-  let lastL=-1; line.forEach((v,i)=>{ if(isFinite(v)&&v>0)lastL=i; });
-  const showB=i=>n<=14||i%6===0||i===lastB, showL=i=>n<=8||i%Math.max(2,Math.ceil(n/8))===0||i===lastL;
-  let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
-  /* сетка + числовые шкалы: слева — столбцы, справа — линия */
-  for(let g=0;g<=4;g++){ const yy=pT+ih-ih*g/4;
-    s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1"${g?' opacity="0.55"':''}/>`;
-    s+=`<text x="${pL-7}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${g?bf(maxB*g/4):'0'}</text>`;
-    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="10" fill="${lc}">${g?lf(maxL*g/4):'0'}</text>`;
+/* One label layout for every graph. Keep larger-priority series first, then
+   try alternative vertical positions; omit only a label that cannot fit.
+   Every value remains available in the SVG title (even dense history). */
+const plotEsc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+function positionPlotLabels(candidates,bounds){
+  const done=[];
+  const overlaps=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+  for(const c of [...candidates].sort((a,b)=>(b.priority||0)-(a.priority||0)||a.x-b.x)){
+    const size=c.size||10,text=String(c.text||''),note=c.note?' ('+c.note+')':'';
+    if(!text)continue;
+    // Conservative width: covers the numeric labels at Comfortaa and fallback fonts.
+    const width=Math.max(9,Array.from(text).length*size*.70+Array.from(note).length*size*.60+5);
+    if(width>bounds.right-bounds.left)continue;
+    const x=Math.max(bounds.left+width/2,Math.min(bounds.right-width/2,c.x));
+    for(const dy of [0,-13,13,-26,26,-39]){
+      const y=c.y+dy,box={left:x-width/2,right:x+width/2,top:y-size-3,bottom:y+4};
+      if(box.top<bounds.top||box.bottom>bounds.bottom||done.some(d=>overlaps(box,d.box)))continue;
+      done.push({...c,x,y,box});break;
+    }
   }
-  /* подписи осей */
-  if(lt)s+=`<text transform="rotate(-90 13 ${(pT+ih/2).toFixed(1)})" x="13" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${lt}</text>`;
-  if(rt&&hasLine)s+=`<text transform="rotate(90 ${W-13} ${(pT+ih/2).toFixed(1)})" x="${W-13}" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${lc}">${rt}</text>`;
-  bars.forEach((v,i)=>{const h=Math.max(0,v)/maxB*ih;s+=`<rect x="${bx(i).toFixed(1)}" y="${by(v).toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${bc}" opacity="0.68"><title>${labels[i]||''} ${bf(v)}</title></rect>`;
-    if(v&&showB(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(by(v)-4).toFixed(1)}" text-anchor="middle" font-size="10.5" fill="var(--ink3)" font-weight="600">${bf(v)}</text>`;});
-  const seg=[];line.forEach((v,i)=>{if(isFinite(v)&&v>0)seg.push(`${lx(i).toFixed(1)},${ly(v).toFixed(1)}`);});
+  return done;
+}
+function plotLabels(candidates,bounds){
+  return positionPlotLabels(candidates,bounds).map(c=>`<text class="data-label" x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" text-anchor="middle" font-size="${c.size||10}" fill="${c.fill||'var(--ink2)'}" font-weight="${c.weight||600}">${plotEsc(c.text)}${c.note?`<tspan font-size="8" fill="var(--ink3)" font-weight="500"> (${plotEsc(c.note)})</tspan>`:''}</text>`).join('');
+}
+function chartBL(labels,bars,line,o={}){
+  const n=labels.length,W=n>20?1120:800,H=255,pL=58,pR=58,pT=25,pB=34,iw=W-pL-pR,ih=H-pT-pB,bw=iw/Math.max(1,n);
+  const bars2=o.bars2||null,values=bars.concat(bars2||[]),maxB=niceCeil(Math.max(1,...values));
+  const minVal=Math.min(0,...values),minB=minVal<0?-niceCeil(-minVal):0,range=maxB-minB;
+  const by=v=>pT+ih*(maxB-v)/range,zero=by(0);
+  const lv=line.filter(v=>isFinite(v)&&v>0),hasLine=lv.length>0;
+  let maxL=niceCeil(lv.length?Math.max(...lv):1);if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
+  const cx=i=>pL+bw*(i+.5),ly=v=>pT+ih-(Math.min(Math.max(v,0),maxL)/maxL*ih);
+  const bc=o.barColor||'var(--chart-neutral)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
+  const lt=o.leftTitle||'',rt=o.rightTitle||'',candidates=[];
+  let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
+  for(let g=0;g<=4;g++){
+    const yy=pT+ih*(1-g/4),value=minB+range*g/4;
+    s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1"${g?' opacity="0.55"':''}/>`;
+    s+=`<text x="${pL-7}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${plotEsc(bf(value)||'0')}</text>`;
+    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="10" fill="${lc}">${g?plotEsc(lf(maxL*g/4)):'0'}</text>`;
+  }
+  if(minB<0)s+=`<line x1="${pL}" y1="${zero}" x2="${W-pR}" y2="${zero}" stroke="var(--border2)"/>`;
+  if(lt)s+=`<text transform="rotate(-90 13 ${pT+ih/2})" x="13" y="${pT+ih/2}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${plotEsc(lt)}</text>`;
+  if(rt&&hasLine)s+=`<text transform="rotate(90 ${W-13} ${pT+ih/2})" x="${W-13}" y="${pT+ih/2}" text-anchor="middle" font-size="10" font-weight="700" fill="${lc}">${plotEsc(rt)}</text>`;
+  const width=Math.min(bw*(bars2 ? .32 : .54),bars2?32:44),gap=Math.min(6,bw*.08);
+  function drawBars(series,color,side,priority,name,opacity){
+    let last=-1;series.forEach((v,i)=>{if(v)last=i;});
+    series.forEach((v,i)=>{
+      const x=cx(i)+(side===0?0:side*(width+gap)/2),y=Math.min(by(v),zero),h=Math.abs(by(v)-zero);
+      s+=`<rect x="${(x-width/2).toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${color}" opacity="${opacity}"><title>${plotEsc(labels[i]||'')} ${plotEsc(name||'')} ${plotEsc(bf(v)||'0')}</title></rect>`;
+      if(v&&(n<=14||i%6===0||i===last))candidates.push({x,y:v>=0?y-5:y+h+12,text:bf(v),size:10,fill:'var(--ink2)',priority:priority+(i===last?10:0)});
+    });
+  }
+  drawBars(bars,bc,bars2?-1:0,30,o.barName,bars2 ? .82 : .68);
+  if(bars2)drawBars(bars2,o.bar2Color||'var(--green)',1,50,o.bar2Name||'Выкуп',1);
+  const seg=[];line.forEach((v,i)=>{if(isFinite(v)&&v>0)seg.push(`${cx(i).toFixed(1)},${ly(v).toFixed(1)}`);});
   if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
-  line.forEach((v,i)=>{if(isFinite(v)&&v>0){s+=`<circle cx="${lx(i).toFixed(1)}" cy="${ly(v).toFixed(1)}" r="1.8" fill="${lc}"><title>${labels[i]||''} ${lf(v)}</title></circle>`;
-    if(showL(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(ly(v)-((bars[i]&&Math.abs(by(bars[i])-ly(v))<18)?20:6)).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${lc}" font-weight="500">${lf(v)}</text>`;}});
-  labels.forEach((L,i)=>{ if(L==='')return;
-    const fs=n>28?9:10;
-    s+=`<text x="${lx(i).toFixed(1)}" y="${(pT+ih+15).toFixed(1)}" text-anchor="middle" font-size="${fs}" fill="var(--ink3)">${L}</text>`;});
+  let lastL=-1;line.forEach((v,i)=>{if(isFinite(v)&&v>0)lastL=i;});
+  line.forEach((v,i)=>{if(isFinite(v)&&v>0){
+    s+=`<circle cx="${cx(i).toFixed(1)}" cy="${ly(v).toFixed(1)}" r="1.8" fill="${lc}"><title>${plotEsc(labels[i]||'')} ${plotEsc(lf(v))}</title></circle>`;
+    if(n<=8||i%Math.max(2,Math.ceil(n/8))===0||i===lastL)candidates.push({x:cx(i),y:ly(v)-7,text:lf(v),size:9.5,fill:lc,weight:500,priority:20+(i===lastL?10:0)});
+  }});
+  s+=plotLabels(candidates,{left:pL+2,right:W-pR-2,top:2,bottom:H-pB+7});
+  labels.forEach((L,i)=>{if(L)s+=`<text x="${cx(i).toFixed(1)}" y="${H-10}" text-anchor="middle" font-size="${n>28?9:10}" fill="var(--ink3)">${plotEsc(L)}</text>`;});
   return s+'</svg>';
 }
 function chartCard(title,legend,svg){return `<div class="chartbox chartcard scope-${chartScope}"><div class="chartttl">${title}</div><div class="leg">${legend}${scopeToggle()}</div><div class="svgbox">${svg}</div></div>`;}
 const legItem=(c,txt,op)=>`<span><i style="background:${c};${op?'opacity:'+op:''}"></i>${txt}</span>`;
+const legOutline=txt=>`<span><i class="leg-outline"></i>${txt}</span>`;
 const legLine=txt=>`<span><i class="legline"></i>${txt}</span>`;
 const mns3=MONTHS.map(x=>x.slice(0,3));
 
@@ -207,8 +241,8 @@ function renderTab(){
     const bars=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).zaks);
     const line=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).srchek);
     const chart=chartCard(`Заказ,шт и Ср.Чек ${scopeTtl(y)}`,
-      legItem('#8296A0','Заказ,шт',.85)+legLine('Ср.Чек Заказа'),
-      chartBL(scopeAxis(),bars,line,{barColor:'#8296A0',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
+      legItem('var(--chart-neutral)','Заказ,шт')+legLine('Ср.Чек Заказа'),
+      chartBL(scopeAxis(),bars,line,{barColor:'var(--chart-neutral)',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
     const cols=[
       {l:'Заказ,шт',t:'Заказано штук',fn:(m,f)=>fi(meas(y,m,f).zaks)},
       {l:'Выкуп,шт',t:'Выкуплено штук',fn:(m,f)=>fi(meas(y,m,f).vyks)},
@@ -232,6 +266,7 @@ function renderTab(){
     renderInsights(el,y,q);
   }
   enableSort(el);   /* сортировка по клику на заголовок */
+  scheduleFit();
 }
 function renderProfit(el,y,q){
   const searchOK=productFilter();
@@ -245,7 +280,7 @@ function renderProfit(el,y,q){
   const maxYt=Math.max(1,...byYtd.map(x=>Math.abs(x.v)));
   const ytdBars=byYtd.map(x=>`<div class="barrow"><div class="lbl">${x.y} (янв–${MONTHS[curMonth-1].slice(0,3).toLowerCase()})</div><div class="track"><div class="fill ${x.v<0?'neg':''}" style="width:${Math.abs(x.v)/maxYt*100}%"></div></div><div class="num">${fi(x.v)}</div></div>`).join('');
   const cur=all.map(m=>meas(y,[m],searchOK).pribFact), prv=all.map(m=>meas(y-1,[m],searchOK).pribFact);
-  const mom=chartGrouped(mns3,cur,prv,v=>v?(v/1e6).toFixed(1).replace('.',','):'');
+  const mom=chartGrouped(mns3,cur,prv,v=>v?(v/1e6).toFixed(1).replace('.',','):'','млн ₽',null,false,{firstProfit:true,secondProfit:true,outlineSecond:true,firstName:String(y),secondName:String(y-1)});
   /* ── Динамика выручки и прибыли по ВСЕМ месяцам (масштаб переключается,
         как на «Пост.Р»): парные столбцы в млн ₽ + приписка % маржи = Пр.Факт ÷ Выкуп,руб ── */
   const revS=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).vykr);
@@ -253,7 +288,7 @@ function renderProfit(el,y,q){
   const mlnF=v=>v?(v/1e6).toFixed(1).replace('.',','):'';
   const margN=revS.map((v,i)=>v?Math.round(prfS[i]/v*100)+'%':'');
   const dyn=chartCard(`Чистая прибыль · ${scopeTtl(y)}`,
-    legItem('var(--green)','Пр.Факт, млн ₽',.85)
+    legItem('var(--green)','Пр.Факт, млн ₽')
       +legItem('var(--ink3)','% маржи — в скобках у прибыли',.5),
     chartGrouped(scopeAxis(),prfS,[],mlnF,'млн ₽',margN,true));
   /* ── Таблица 1: Прибыль.Факт по годам (данные под верхними барами) ── */
@@ -290,41 +325,39 @@ function renderProfit(el,y,q){
     </div>
     ${section('Прибыль по годам','Пр.Опер, Пост+акр, Реклама, Пр.Факт и YTD за каждый год',tYear)}
     <div class="chartbox compact-chart"><div class="chartttl">Помесячно, млн ₽: ${y} vs ${y-1}</div>
-      <div class="leg">${legItem('var(--green)',y,'')+legItem('#B7D9C4',y-1,'')}</div>
+      <div class="leg">${legItem('var(--green)',y,'')+legOutline(y-1)}</div>
       <div style="max-width:760px">${mom}</div></div>
     ${section(`Помесячно · ${y} vs ${y-1}`,'Δ год — изменение чистой прибыли к прошлому году',tMonth)}`;
 }
 /* сгруппированные столбцы: две серии рядом в слоте, с нулевой осью и подписями */
-function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false){
-  const W=(labels.length>20)?1120:800,H=250,pL=52,pR=14,pT=26,pB=32,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/Math.max(1,n);
-  const vals=s1.concat(s2).map(v=>v||0);
-  const top=niceCeil(Math.max(0,...vals)||1), rawMin=Math.min(0,...vals), bot=rawMin<0?-niceCeil(-rawMin):0;
-  const range=(top-bot)||1;
-  const yOf=v=>pT+ih*((top-v)/range), zy=yOf(0), hOf=v=>Math.abs(v)/range*ih;
-  const bwid=Math.min(bw*(single?0.52:0.31),single?50:34),gap=Math.min(bw*0.08,7);
-  /* при Мес×Год точек под 70 — подписи прореживаем: каждая 5-я + обязательно последняя */
-  let lastI=-1; for(let i=0;i<n;i++){ if((s1[i]||0)||(s2[i]||0))lastI=i; }
+/* Series have semantic colors: neutral revenue/orders, green profit/buyouts.
+   The prior-year profit uses an outline of the SAME green, not another hue. */
+function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false,opts={}){
+  const W=labels.length>20?1120:800,H=250,pL=52,pR=14,pT=26,pB=32,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/Math.max(1,n);
+  const vals=s1.concat(s2).map(v=>v||0),top=niceCeil(Math.max(0,...vals)||1),rawMin=Math.min(0,...vals),bot=rawMin<0?-niceCeil(-rawMin):0;
+  const range=(top-bot)||1,yOf=v=>pT+ih*((top-v)/range),zy=yOf(0),hOf=v=>Math.abs(v)/range*ih;
+  const bwid=Math.min(bw*(single ? .52 : .31),single?50:34),gap=Math.min(bw*.08,7),candidates=[];
+  const c1=opts.first||'var(--green)',c2=opts.second||'var(--green)';
+  let lastI=-1;for(let i=0;i<n;i++)if(s1[i]||s2[i])lastI=i;
   const show=i=>n<=14||i%6===0||i===lastI;
   let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
-  /* сетка + шкала слева (млн ₽), ноль выделен */
-  for(let g=0;g<=4;g++){ const val=top-range*g/4, yy=yOf(val);
-    s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity="0.5"/>`;
-    s+=`<text x="${pL-6}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${fmt(val)||'0'}</text>`; }
-  s+=`<text transform="rotate(-90 12 ${(pT+ih/2).toFixed(1)})" x="12" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${axisTitle||'млн ₽'}</text>`;
-  s+=`<line x1="${pL}" y1="${zy.toFixed(1)}" x2="${W-pR}" y2="${zy.toFixed(1)}" stroke="var(--border2)" stroke-width="1.4"/>`;
-  labels.forEach((L,i)=>{ const cx=pL+bw*i+bw/2;
-    (single?[[s1[i],'var(--green)','var(--red)',0,1]]:[[s1[i],'var(--green)','var(--red)',-1,0],[s2[i],'#B7D9C4','#E3AFAF',1,1]]).forEach(([v,colPos,colNeg,side,isPrf])=>{
-      const val=v||0,h=hOf(val),x=side===0?cx-bwid/2:side<0?cx-bwid-gap/2:cx+gap/2,yy=val>=0?zy-h:zy,col=val<0?colNeg:colPos;
-      s+=`<rect x="${x.toFixed(1)}" y="${yy.toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}"><title>${L||''} ${fmt(val)}${single&&notes?.[i]?' ('+notes[i]+')':''}</title></rect>`;
-      /* маржа — в скобках рядом со значением прибыли, мельче основного числа */
-      const nt=(isPrf&&notes&&notes[i]&&show(i))?`<tspan font-size="8" font-weight="500" fill="var(--ink3)"> (${notes[i]})</tspan>`:'';
-      if(val&&show(i))s+=`<text x="${(x+bwid/2).toFixed(1)}" y="${(val>=0?yy-3:zy+h+9).toFixed(1)}" text-anchor="middle" font-size="10" fill="${val<0?'var(--red)':'var(--ink3)'}" font-weight="700">${fmt(val)}${nt}</text>`;
-    });
-    s+=`<text x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="10" fill="var(--ink3)">${L}</text>`;
+  for(let g=0;g<=4;g++){const val=top-range*g/4,yy=yOf(val);
+    s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity=".5"/><text x="${pL-6}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${plotEsc(fmt(val)||'0')}</text>`;}
+  s+=`<text transform="rotate(-90 12 ${pT+ih/2})" x="12" y="${pT+ih/2}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${plotEsc(axisTitle||'млн ₽')}</text><line x1="${pL}" y1="${zy.toFixed(1)}" x2="${W-pR}" y2="${zy.toFixed(1)}" stroke="var(--border2)" stroke-width="1.2"/>`;
+  labels.forEach((L,i)=>{
+    const cx=pL+bw*(i+.5);
+    const series=single?[{v:s1[i],color:c1,side:0,profit:true,name:opts.firstName||'Прибыль',priority:50}]:[
+      {v:s1[i],color:c1,side:-1,profit:!!opts.firstProfit,name:opts.firstName||'',priority:opts.firstProfit?50:30},
+      {v:s2[i],color:c2,side:1,profit:!!opts.secondProfit,outline:!!opts.outlineSecond,name:opts.secondName||'',priority:opts.outlineSecond?35:50}];
+    for(const q of series){
+      const val=q.v||0,h=hOf(val),x=q.side===0?cx-bwid/2:q.side<0?cx-bwid-gap/2:cx+gap/2,yy=val>=0?zy-h:zy,col=val<0&&q.profit?'var(--red)':q.color;
+      s+=`<rect x="${x.toFixed(1)}" y="${yy.toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${q.outline?'none':col}"${q.outline?` stroke="${col}" stroke-width="1.3"`:''}><title>${plotEsc(L||'')} ${plotEsc(q.name)} ${plotEsc(fmt(val)||'0')}${single&&notes?.[i]?' ('+plotEsc(notes[i])+')':''}</title></rect>`;
+      if(val&&show(i))candidates.push({x:x+bwid/2,y:val>=0?yy-4:zy+h+11,text:fmt(val),note:single&&notes?.[i]||'',priority:q.priority+(i===lastI?10:0),fill:val<0&&q.profit?'var(--red)':q.profit?'var(--green)':'var(--ink2)',size:10});
+    }
+    if(L)s+=`<text x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="10" fill="var(--ink3)">${plotEsc(L)}</text>`;
   });
-  return s+'</svg>';
+  return s+plotLabels(candidates,{left:pL+2,right:W-pR-2,top:2,bottom:H-pB+10})+'</svg>';
 }
-
 /* ═══════════ ВКЛАДКА «UNIT» — тот же P&L, делённый на Выкуп,шт ═══════════
    Денежные колонки → ₽ на одну выкупленную штуку. Проценты (Вкп%, ДРЛ%, Ком%,
    Оп%, ДРР%, Ф%) — это отношения, от деления не меняются, показываем как в P&L.
@@ -350,8 +383,8 @@ function renderUnit(el,y,q,sM){
   const rev=scopeSeries((yy,mm)=>pu(meas(yy,mm,searchOK),'vykr'));
   const prf=scopeSeries((yy,mm)=>pu(meas(yy,mm,searchOK),'pribFact'));
   const chart=chartCard(`Юнит-экономика · ${scopeTtl(y)}`,
-    legItem('var(--green)','Выручка ₽/шт',.85)+legItem('#B7D9C4','Пр.Факт ₽/шт',.85),
-    chartGrouped(scopeAxis(),rev,prf,v=>v?Math.round(v):'','₽/шт'));
+    legItem('var(--chart-neutral)','Выручка ₽/шт')+legItem('var(--green)','Пр.Факт ₽/шт'),
+    chartGrouped(scopeAxis(),rev,prf,v=>v?Math.round(v):'','₽/шт',null,false,{first:'var(--chart-neutral)',second:'var(--green)',secondProfit:true,firstName:'Выручка',secondName:'Прибыль'}));
   const sub=K.vyks
     ?`выкуплено ${fi(K.vyks)} шт · выручка ${fi(pu(K,'vykr'))} ₽/шт · переменные ${fi(pu(K,'perem'))} ₽/шт · `
       +`логистика ${fi(pu(K,'dost'))} ₽/шт · прибыль ${fi(pu(K,'pribFact'))} ₽/шт · проценты — как в P&L`
@@ -446,6 +479,7 @@ function enableSort(root){
         tb.dataset.sortCol=ci; tb.dataset.sortDir=dir;
         [...head.cells].forEach(c=>{ c.textContent=c.textContent.replace(/[▲▼]\s*$/,'').trim(); });
         th.textContent=th.textContent+(dir==='desc'?' ▼':' ▲');
+        scheduleFit();
       });
     });
   });
@@ -476,11 +510,11 @@ function renderRevenue(el,y,q,sM){
   const mlnF=v=>v?(v/1e6).toFixed(1).replace('.',','):'';
 
   const chartRub=chartCard(`Заказы и выкупы, ₽ · ${scopeTtl(y)}`,
-    legItem('var(--green)','Заказ, млн ₽',.85)+legItem('#B7D9C4','Выкуп, млн ₽',.85),
-    chartGrouped(scopeAxis(),zakR,vykR,mlnF,'млн ₽'));
+    legItem('var(--chart-neutral)','Заказ, млн ₽')+legItem('var(--green)','Выкуп, млн ₽'),
+    chartGrouped(scopeAxis(),zakR,vykR,mlnF,'млн ₽',null,false,{first:'var(--chart-neutral)',second:'var(--green)',firstName:'Заказ',secondName:'Выкуп'}));
   const chartSht=chartCard(`Заказы и выкупы, шт + выкупаемость · ${scopeTtl(y)}`,
-    legItem('#9DB8A4','Заказ, шт',.85)+legLine('Выкуп %'),
-    chartBL(scopeAxis(),zakS,vkpS,{barColor:'#9DB8A4',lineColor:'var(--chart-line)',
+    legItem('var(--chart-neutral)','Заказ, шт')+legItem('var(--green)','Выкуп, шт')+legLine('Выкуп %'),
+    chartBL(scopeAxis(),zakS,vkpS,{bars2:vykS,barColor:'var(--chart-neutral)',bar2Color:'var(--green)',barName:'Заказ',bar2Name:'Выкуп',lineColor:'var(--chart-line)',
       lineFmt:v=>(v*100).toFixed(0)+'%',barFmt:kf,leftTitle:'шт',rightTitle:'Выкуп %',lineMax:1}));
 
   const revSub=(()=>{
@@ -585,10 +619,12 @@ function toggleAllSizes(el){
   tb.querySelectorAll('tr.szrow').forEach(tr=>tr.style.display=open?'':'none');
   tb.querySelectorAll('.szcar').forEach(c=>c.textContent=open?'▾ ':'▸ ');
   el.textContent=open?'⧉ свернуть':'⧉ все';
+  scheduleFit();
 }
 function toggleSize(id,el){
   const open=el.textContent.trim().startsWith('▾');
   document.querySelectorAll('tr.'+id).forEach(tr=>tr.style.display=open?'none':'');
   el.textContent=(open?'▸ ':'▾ ');
+  scheduleFit();
 }
 

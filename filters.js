@@ -89,7 +89,7 @@ function updateFilterInfo(){
   const el=document.getElementById('fInfo');
   if(!el)return;
   const n=M.obshiy.length;
-  el.textContent=anyProductFilter()? 'Строк: '+M.obshiy.filter(productFilter()).length+' из '+n : 'Строк: '+n;
+  el.textContent=(curCo==='CONS'?'Ozon без баллов · ':'')+(anyProductFilter()?'Строк: '+M.obshiy.filter(productFilter()).length+' из '+n:'Строк: '+n);
 }
 function closeFilterLists(except){
   document.querySelectorAll('.product-field').forEach(f=>{
