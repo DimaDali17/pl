@@ -38,10 +38,30 @@ async function buildModel(textsOverride){
     if(!CFG.worker && !CFG.report) throw new Error('Не задан ни воркер, ни прямые ссылки (см. Настройки).');
     texts=await loadRawTexts(diag);
   }
+  /* Node: финотчёт читается по одному каноническому CSV-файлу.
+     parseWBFin использует только length, _headers и forEach; агрегация
+     и все диагностические проходы остаются прежними. Не округляем по
+     отдельным отчётам: финальная агрегация по всему периоду как раньше. */
+  function wbfinBatches(source){
+    const headers=source.headers;
+    let length=0;
+    for(const csv of source.csvParts()) length+=toObjects(parseCSV(csv)).length;
+    return {
+      length,_headers:headers,
+      forEach(fn){
+        for(const csv of source.csvParts()) toObjects(parseCSV(csv)).forEach(fn);
+      }
+    };
+  }
   const raw={};
-  SHEETS.forEach(k=>{ let rows=parseCSV(texts[k]||'');
-    if(k==='ozon'){ const hi=rows.findIndex(r=>r.some(c=>/тип начисления|сумма итого/i.test(String(c)))); if(hi>0)rows=rows.slice(hi); }
-    raw[k]=toObjects(rows);
+  SHEETS.forEach(k=>{
+    if(k.startsWith('wbfin_')&&typeof texts[k]?.csvParts==='function'){
+      raw[k]=wbfinBatches(texts[k]);
+    } else {
+      let rows=parseCSV(texts[k]||'');
+      if(k==='ozon'){ const hi=rows.findIndex(r=>r.some(c=>/тип начисления|сумма итого/i.test(String(c)))); if(hi>0)rows=rows.slice(hi); }
+      raw[k]=toObjects(rows);
+    }
     const need=REQ.includes(k);
     diag.push({name:k,status:(raw[k].length?'ok':(need?'err':'warn')),rows:raw[k].length,cols:(raw[k]._headers||[]).length}); });
   if(!raw.report.length||!raw.rashod.length) throw new Error('Не пришли обязательные листы (report/расход). Проверьте пароль и секреты воркера.');

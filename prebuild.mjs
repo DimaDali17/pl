@@ -17,11 +17,11 @@ import * as XLSX from 'xlsx';
 
 const ROOT      = process.cwd();   /* Actions запускает из корня репо; скрипт может лежать где угодно */
 const CACHE_DIR = path.join(ROOT, 'cache');
-const CACHE_VER = 'v11';   /* поднять при любом изменении WBFIN_COLS — иначе кэш отдаст старые CSV */
+const CACHE_VER = 'v12';   /* поднять при любом изменении WBFIN_COLS — иначе кэш отдаст старые CSV */
 const OUT_FILE  = path.join(ROOT, 'data', 'model.json');
 
 /* Только эти колонки едут дальше: 19 из 84.
-   Экономит и кэш, и — главное — RAM: toObjects() держит объект на каждую строку.
+   Экономит кэш и RAM при обработке одного отчёта.
 
    WB меняет названия колонок от года к году. Первый элемент — КАНОНИЧЕСКОЕ имя
    (его и пишем в CSV, его ждёт parseWBFin), остальные — синонимы из старых отчётов.
@@ -68,10 +68,12 @@ const WBFIN_COLS = [
      «К клиенту при продаже»/«К клиенту при отмене» = единиц отправлено покупателю.
      Проверено: (продажа+отмена) доставки, а выкуп = продажи. Привязка по «Дате продажи». */
   ['Количество доставок'],
-  ['Виды логистики, штрафов и корректировок ВВ', 'Виды логистики'],
+  ['Виды логистики, штрафов и корректировок ВВ',
+   'Виды доставок, штрафов и корректировок ВВ', 'Виды логистики', 'Виды доставок'],
   ['Общая сумма штрафов'],
   ['Возмещение издержек по перевозке/по складским операциям с товаром',
-   'Возмещение издержек по перевозке'],
+   'Возмещение издержек по перевозке',
+   'Возмещение издержек по перемещению и операционной обработке товара'],
   ['Хранение'],
   ['Удержания'],
   ['Операции на приемке', 'Платная приемка', 'Платная приёмка'],
@@ -194,8 +196,21 @@ function xlsxToCSV(buf, fname) {
   const realMiss = miss.filter(m => !OK_MISSING.has(m));
   if (realMiss.length) {
     warn(`${fname}: нет колонок → ${realMiss.join(' | ')}`);
-    const hints = aoa[0].filter(h => /эквайр|платеж|платёж|приемк|приёмк|комисси|рознич|скидк/i.test(String(h)));
+    const hints = aoa[0].filter(h => /эквайр|платеж|платёж|приемк|приёмк|комисси|рознич|скидк|логист|достав|перевоз|перемещ|издерж|обработ|штраф/i.test(String(h)));
     if (hints.length) warn(`   похожие колонки в файле: ${hints.join(' | ')}`);
+  }
+
+  /* Не маскируем изменение формата: в новых отчётах с «Доставка»
+     отсутствие колонки видов доставки может исказить заказы. */
+  const logTypeIndex = HEAD.indexOf('Виды логистики, штрафов и корректировок ВВ');
+  const reasonIndex = HEAD.indexOf('Обоснование для оплаты');
+  if (idx[logTypeIndex] < 0 && idx[reasonIndex] >= 0 &&
+      aoa.slice(1).some(r => String(r[idx[reasonIndex]] ?? '').trim() === 'Доставка'))
+    throw new Error(`${fname}: не распознана колонка видов доставки; новые заказы нельзя корректно посчитать. См. заголовки выше.`);
+  for (const name of ['Виды логистики, штрафов и корректировок ВВ',
+                       'Возмещение издержек по перевозке/по складским операциям с товаром']) {
+    const j = idx[HEAD.indexOf(name)];
+    if (j >= 0 && head[j] !== norm(name)) log(`${fname}: «${aoa[0][j]}» → «${name}»`);
   }
 
   const out = [HEAD];
@@ -325,14 +340,15 @@ async function listSources() {
   return out;
 }
 
-/* ═══════════ СКЛЕЙКА: кэш по fileId+modifiedTime ═══════════ */
+/* ═══════════ КЭШ ПО ФАЙЛАМ (без склейки всего финотчёта в RAM) ═══════════ */
 async function buildWbfin(files, co) {
   const mine = files.filter(f => f.co === co).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   if (!mine.length) { warn(`${co}: файлов нет`); return ''; }
 
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const parts = [];
-  let hit = 0, miss = 0;
+  const CANON = HEAD.map(esc).join(',');
+  let hit = 0, miss = 0, lineCount = 0, bytes = 0;
 
   for (const f of mine) {
     const key = `${CACHE_VER}_${f.id}_${String(f.modifiedTime).replace(/[^0-9a-zA-Z]/g, '')}.csv`;
@@ -344,24 +360,22 @@ async function buildWbfin(files, co) {
       fs.writeFileSync(cp, csv);
       miss++;
     }
-    if (csv.trim()) parts.push({ csv, name: f.name });
+    const nl = csv.indexOf('\n');
+    if (nl < 0) continue;
+    const h = csv.slice(0, nl);
+    if (h !== CANON) { warn(`${co}: «${f.name}» — неканоническая шапка, пропущен. Шапка: ${h.slice(0, 200)}`); continue; }
+    /* Только пути, не CSV-тексты. Сохраняем исходный порядок файлов и строк. */
+    parts.push(cp);
+    lineCount += csv.split('\n').length - 1;
+    bytes += Buffer.byteLength(csv.slice(nl + 1));
   }
   log(`${co}: ${mine.length} файлов (кэш ${hit}, распаковано ${miss})`);
-
-  /* Каждый файл xlsxToCSV приводит к каноническому HEAD (19 колонок в фикс. порядке),
-     поэтому шапки идентичны by design. Тела клеим без сверки — иначе теряем файлы. */
-  const CANON = HEAD.map(esc).join(',');
-  const body = [];
-  parts.forEach(({ csv, name }) => {
-    const nl = csv.indexOf('\n');
-    if (nl < 0) return;
-    const h = csv.slice(0, nl);
-    if (h !== CANON) { warn(`${co}: «${name}» — неканоническая шапка, пропущен. Шапка: ${h.slice(0, 200)}`); return; }
-    body.push(csv.slice(nl + 1));
-  });
-  const csv = CANON + '\n' + body.join('\n');
-  log(`${co}: строк ${csv.split('\n').length - 1}, ${(Buffer.byteLength(csv) / 1e6).toFixed(1)} МБ`);
-  return csv;
+  log(`${co}: строк ${lineCount}, ${((bytes + Buffer.byteLength(CANON) + parts.length) / 1e6).toFixed(1)} МБ`);
+  return {
+    lineCount,
+    headers: HEAD,
+    *csvParts() { for (const cp of parts) yield fs.readFileSync(cp, 'utf8'); },
+  };
 }
 
 /* ═══════════ СПРАВОЧНИКИ ИЗ GOOGLE SHEETS ═══════════ */
@@ -403,8 +417,7 @@ async function runModel(texts) {
   }
   ctx.__texts = texts;
   await vm.runInContext('buildModel(__texts)', ctx);
-  /* Пик памяти: после buildModel сырые тексты (EF ~283 МБ + производные) больше
-     не нужны — освобождаем ссылки до извлечения результата и сериализации. */
+  /* После buildModel исходные листы и ссылки на файлы больше не нужны. */
   ctx.__texts = null;
   for (const k in texts) delete texts[k];
   if (global.gc) { try { global.gc(); } catch {} }
@@ -488,8 +501,8 @@ texts.wbfin_ezfr = await buildWbfin(files, 'EZFR');
 /* EF на финотчёте WB. Отключается через WBFIN_EF=0 — откатывает EF на report+log. */
 if (process.env.WBFIN_EF !== '0') texts.wbfin_ef = await buildWbfin(files, 'EF');
 
-const nEZ = texts.wbfin_ezfr ? texts.wbfin_ezfr.split('\n').length - 1 : 0;
-const nEF = texts.wbfin_ef ? texts.wbfin_ef.split('\n').length - 1 : 0;
+const nEZ = texts.wbfin_ezfr?.lineCount || 0;
+const nEF = texts.wbfin_ef?.lineCount || 0;
 log(`ФИНОТЧЁТ: EZFR ${nEZ} строк · EF ${nEF} строк`);
 
 /* Без финотчёта model.js МОЛЧА откатится на report2 и выдаст другие цифры.
