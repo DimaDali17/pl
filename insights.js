@@ -1,6 +1,6 @@
 /* ═══════════ ИНСАЙТЫ (шаблонный пересказ цифр, без ИИ) ═══════════ */
 function renderInsights(el,y,q){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const now=new Date(),nowY=now.getFullYear(),nowM=now.getMonth()+1;
   const lastM=(y<nowY)?12:(nowM-1);
   if(lastM<1){ el.innerHTML='<div class="scaffold">Для '+y+' ещё нет завершённых месяцев для анализа.</div>'; return; }
@@ -65,3 +65,4 @@ function renderInsights(el,y,q){
       ])}
     </div>`;
 }
+

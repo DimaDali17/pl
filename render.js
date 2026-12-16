@@ -127,9 +127,9 @@ function render(){
   ensureNbStyle(); ensureOzBtn(); ensureOrdBtn(); ensureAllBtn(); ensureUnitTab(); ensureRevTab(); fixNavLabels();
   if(curTab!=='pl'){renderTab();return;}
   const y=+document.getElementById('fYear').value;
-  const q=document.getElementById('fSearch').value.trim().toLowerCase();
+  const q=productFilterSummary();
   const slicerMonths=selMonths.size?[...selMonths].sort((a,b)=>a-b):[1,2,3,4,5,6,7,8,9,10,11,12];
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
 
   /* строки в зависимости от среза */
   let rows=[];
@@ -228,7 +228,7 @@ function render(){
   const ordLbl=(typeof byOrder!=='undefined'&&byOrder&&curCo!=='OZON')?' · по дате заказа':'';
   const ozLbl=((curCo==='OZON')&&typeof noBonus!=='undefined'&&noBonus)?' · выручка без баллов':'';
   document.getElementById('matrixSub').textContent=(ymLbl||(y?`год ${y}${msLbl}`:`за всё время${msLbl}`))+(q?' · '+q:'')+ordLbl+ozLbl;
-  document.getElementById('fInfo').textContent=`Общий: ${M.obshiy.length} строк`;
+  updateFilterInfo();
 
   scheduleFit();                       /* вписать таблицу в ширину экрана */
   if(!window._fitBound){ window._fitBound=true; window.addEventListener('resize',scheduleFit); }
@@ -237,11 +237,11 @@ function render(){
 /* ═══════════ АВТО-ВПИСЫВАНИЕ ТАБЛИЦЫ P&L В ШИРИНУ ЭКРАНА ═══════════
    При добавлении колонок («без Баллов», «+ прошлый год») таблица становится
    шире экрана. Вместо горизонтального скролла ПРОПОРЦИОНАЛЬНО уменьшаем всю
-   таблицу через CSS zoom. Нижний предел — 50%: если и в него не влезли,
+   таблицу через CSS zoom. Нижний предел — 90%: если и в него не влезли,
    оставляем обычный горизонтальный скролл (штатный overflow обёртки .sw).
    Почему zoom, а не transform:scale — zoom ужимает и раскладку тоже, поэтому
    не остаётся пустоты снизу и не ломается вертикальный скролл в срезе «Артикул». */
-const FIT_MIN=0.5;
+const FIT_MIN=0.90;
 
 /* Чистая арифметика масштаба (вынесена, чтобы её можно было тестировать):
    natW — натуральная ширина таблицы, avail — доступная ширина обёртки. */
@@ -267,7 +267,7 @@ function fitMatrix(){
   const {scale,mode}=fitScale(natW, avail, FIT_MIN);
   /* mode==='none'  → влезает, zoom не нужен (сброшено выше)
      mode==='fit'   → ужимаем zoom'ом, горизонтальный скролл пропадает сам
-     mode==='scroll'→ даже при 50% не влезло: ужимаем до 50%, остальное — штатный
+     mode==='scroll'→ даже при 90% не влезло: ужимаем до 90%, остальное — штатный
                       горизонтальный скролл обёртки .sw (overflow-x:auto из CSS) */
   mx.style.zoom = (mode==='none') ? '' : scale;
 }
@@ -296,7 +296,8 @@ function ensureOzBox(){
 }
 function renderOzLines(){
   const box=ensureOzBox(); if(!box)return;
-  if(curCo!=='OZON'){ box.innerHTML=''; return; }   /* только Ozon; на Консолид не показываем */
+  if(curCo!=='OZON'){ box.innerHTML=''; return; }
+  if(anyProductFilter()){ box.innerHTML='<div class="sm2">Начисления Ozon по типам доступны без товарных фильтров: отчёт не содержит разбивку по артикулам.</div>'; return; }   /* только Ozon; на Консолид не показываем */
   const src=ozLinesData();
   if(!src.length){ box.innerHTML=''; return; }
 
@@ -333,3 +334,4 @@ function renderOzLines(){
     +'приписка «(по группе)» = типа нет в списке, отнесён по группе услуг',h);
   if(typeof enableSort==='function')enableSort(box);
 }
+

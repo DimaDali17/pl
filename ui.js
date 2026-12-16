@@ -49,8 +49,9 @@ async function load(){
     applyCompany();
 
     document.getElementById('fYear').innerHTML=M.years.map(y=>`<option value="${y}">${y}</option>`).join('')+'<option value="0">За всё время</option>';
+    refreshProductFilters();
+    loadProductGroups();
     monthsDone();
-    refreshArtList();
 
     ph.style.display='none';
     document.getElementById('fbar').style.display='flex';
@@ -69,10 +70,6 @@ async function load(){
 }
 function reload(){ load(); }
 
-function refreshArtList(){
-  const arts=[...new Set(M.obshiy.filter(r=>r.vyks>0||r.zaks>0).map(r=>r.paG))].filter(Boolean).sort();
-  document.getElementById('artList').innerHTML=arts.slice(0,1000).map(a=>`<option value="${String(a).replace(/"/g,'&quot;')}">`).join('');
-}
 
 function toggleDiag(){ document.getElementById('diag').classList.toggle('show'); renderDiag(); }
 function renderDiag(){
@@ -87,3 +84,4 @@ function renderDiag(){
 
 setInterval(()=>{const n=new Date();document.getElementById('clk').textContent=n.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});},1000);
 load();
+

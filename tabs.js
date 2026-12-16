@@ -2,10 +2,10 @@
 function switchCo(c){
   curCo=c; applyCompany();
   const yl=document.getElementById('fYear'); const cur=yl.value;
-  yl.innerHTML=M.years.map(y=>`<option>${y}</option>`).join('');
-  if(M.years.includes(+cur))yl.value=cur;
-  const arts=[...new Set(M.obshiy.filter(r=>r.vyks>0||r.zaks>0).map(r=>r.paG))].filter(Boolean).sort();
-  document.getElementById('artList').innerHTML=arts.slice(0,1000).map(a=>`<option value="${String(a).replace(/"/g,'&quot;')}">`).join('');
+  yl.innerHTML=M.years.map(y=>`<option>${y}</option>`).join('')+'<option value="0">За всё время</option>';
+  if(cur==='0'||M.years.includes(+cur))yl.value=cur;
+  refreshProductFilters();
+  renderMonthChips();
   if(curTab==='pl')render(); else renderTab();
 }
 function tab(p){ curTab=p; document.querySelectorAll('#tabs .tab').forEach(t=>t.classList.toggle('on',t.dataset.p===p));
@@ -17,7 +17,7 @@ function tab(p){ curTab=p; document.querySelectorAll('#tabs .tab').forEach(t=>t.
   if(M.loaded){ if(p==='pl')render(); else renderTab(); }
 }
 function monthTable(cols,y,q,months){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const rowM = months||[1,2,3,4,5,6,7,8,9,10,11,12]; const allM=[1,2,3,4,5,6,7,8,9,10,11,12];
   let h='<thead><tr><th>Месяц</th>'+cols.map(c=>`<th title="${c.t||c.l}">${c.l}</th>`).join('')+'</tr></thead><tbody>';
   rowM.forEach(m=>{ h+=`<tr><td>${MONTHS[m-1]}</td>`+cols.map(c=>`<td>${c.fn([m],searchOK)}</td>`).join('')+'</tr>'; });
@@ -26,10 +26,10 @@ function monthTable(cols,y,q,months){
 }
 /* разрез по предметам / артикулам (артикулы <100 заказов → «Прочее») */
 function breakdownTable(cols,y,q,dim,months){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const mset=new Set(months||[1,2,3,4,5,6,7,8,9,10,11,12]);
   const acc={},ord={};
-  for(const r of M.obshiy){ if(r.y!==y||!mset.has(r.m)||!searchOK(r))continue; const d=dim==='predmet'?predmetOf(r.paG):r.paG; acc[d]=(acc[d]||0)+r.vykr; ord[d]=(ord[d]||0)+r.zaks; }
+  for(const r of M.obshiy){ if((y&&r.y!==y)||!mset.has(r.m)||!searchOK(r))continue; const d=dim==='predmet'?predmetOf(r.paG):r.paG; acc[d]=(acc[d]||0)+r.vykr; ord[d]=(ord[d]||0)+r.zaks; }
   let dims=Object.keys(acc).sort((a,b)=>acc[b]-acc[a]); let rows;
   const mArr=[...mset];
   if(dim==='artikul'){ const big=dims.filter(d=>ord[d]>=100),small=dims.filter(d=>ord[d]<100);
@@ -60,41 +60,42 @@ function niceCeil(x){ x=Math.abs(x); if(!isFinite(x)||x<=0)return 1;
    Оси подписаны, шкалы размечены (5 делений с ценой деления), метки значений — каждая 5-я + последняя.
    o.leftTitle / o.rightTitle — подписи осей; o.barFmt / o.lineFmt — формат столбцов / линии. */
 function chartBL(labels,bars,line,o){
-  o=o||{}; const W=920,H=250,pL=54,pR=54,pT=24,pB=40,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/n;
+  o=o||{}; const n=labels.length,W=n>20?1120:800,H=255,pL=58,pR=58,pT=25,pB=34,iw=W-pL-pR,ih=H-pT-pB,bw=iw/Math.max(1,n);
   const maxB=niceCeil(Math.max(1,...bars.map(v=>Math.abs(v)||0)));
   const lv=line.filter(v=>isFinite(v)&&v>0); const hasLine=lv.length>0;
   let maxL=niceCeil(lv.length?Math.max(...lv):1); if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
-  const bx=i=>pL+bw*i+bw*0.28,bwid=bw*0.44,by=v=>pT+ih-(Math.max(0,v)/maxB*ih);
+  const bwid=Math.min(bw*0.54,44),bx=i=>pL+bw*i+(bw-bwid)/2,by=v=>pT+ih-(Math.max(0,v)/maxB*ih);
   const lx=i=>pL+bw*i+bw*0.5,ly=v=>pT+ih-(Math.min(Math.max(v,0),maxL)/maxL*ih);
-  const bc=o.barColor||'var(--blue)',lc=o.lineColor||'var(--amber)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
+  const bc=o.barColor||'var(--blue)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
   const lt=o.leftTitle||'',rt=o.rightTitle||'';
   /* последняя реальная точка (не хвостовые нули) — её метку показываем всегда */
   let lastB=-1; bars.forEach((v,i)=>{ if(Math.abs(v))lastB=i; });
   let lastL=-1; line.forEach((v,i)=>{ if(isFinite(v)&&v>0)lastL=i; });
-  const showB=i=>n<=14||i%5===0||i===lastB, showL=i=>n<=14||i%5===0||i===lastL;
-  let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:Comfortaa">`;
+  const showB=i=>n<=14||i%6===0||i===lastB, showL=i=>n<=8||i%Math.max(2,Math.ceil(n/8))===0||i===lastL;
+  let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
   /* сетка + числовые шкалы: слева — столбцы, справа — линия */
   for(let g=0;g<=4;g++){ const yy=pT+ih-ih*g/4;
     s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1"${g?' opacity="0.55"':''}/>`;
-    s+=`<text x="${pL-7}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--ink3)">${g?bf(maxB*g/4):'0'}</text>`;
-    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="9" fill="${lc}">${g?lf(maxL*g/4):'0'}</text>`;
+    s+=`<text x="${pL-7}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${g?bf(maxB*g/4):'0'}</text>`;
+    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="10" fill="${lc}">${g?lf(maxL*g/4):'0'}</text>`;
   }
   /* подписи осей */
   if(lt)s+=`<text transform="rotate(-90 13 ${(pT+ih/2).toFixed(1)})" x="13" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${lt}</text>`;
   if(rt&&hasLine)s+=`<text transform="rotate(90 ${W-13} ${(pT+ih/2).toFixed(1)})" x="${W-13}" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${lc}">${rt}</text>`;
-  bars.forEach((v,i)=>{const h=Math.max(0,v)/maxB*ih;s+=`<rect x="${bx(i).toFixed(1)}" y="${by(v).toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${bc}" opacity="0.5"/>`;
-    if(v&&showB(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(by(v)-4).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--ink3)" font-weight="700">${bf(v)}</text>`;});
+  bars.forEach((v,i)=>{const h=Math.max(0,v)/maxB*ih;s+=`<rect x="${bx(i).toFixed(1)}" y="${by(v).toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${bc}" opacity="0.68"><title>${labels[i]||''} ${bf(v)}</title></rect>`;
+    if(v&&showB(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(by(v)-4).toFixed(1)}" text-anchor="middle" font-size="10.5" fill="var(--ink3)" font-weight="600">${bf(v)}</text>`;});
   const seg=[];line.forEach((v,i)=>{if(isFinite(v)&&v>0)seg.push(`${lx(i).toFixed(1)},${ly(v).toFixed(1)}`);});
-  if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="2.5"/>`;
-  line.forEach((v,i)=>{if(isFinite(v)&&v>0){s+=`<circle cx="${lx(i).toFixed(1)}" cy="${ly(v).toFixed(1)}" r="3" fill="${lc}"/>`;
-    if(showL(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(ly(v)-7).toFixed(1)}" text-anchor="middle" font-size="10" fill="var(--ink2)" font-weight="700">${lf(v)}</text>`;}});
+  if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
+  line.forEach((v,i)=>{if(isFinite(v)&&v>0){s+=`<circle cx="${lx(i).toFixed(1)}" cy="${ly(v).toFixed(1)}" r="1.8" fill="${lc}"><title>${labels[i]||''} ${lf(v)}</title></circle>`;
+    if(showL(i))s+=`<text x="${lx(i).toFixed(1)}" y="${(ly(v)-((bars[i]&&Math.abs(by(bars[i])-ly(v))<18)?20:6)).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${lc}" font-weight="500">${lf(v)}</text>`;}});
   labels.forEach((L,i)=>{ if(L==='')return;
-    const fs=n>28?8:9.5;
+    const fs=n>28?9:10;
     s+=`<text x="${lx(i).toFixed(1)}" y="${(pT+ih+15).toFixed(1)}" text-anchor="middle" font-size="${fs}" fill="var(--ink3)">${L}</text>`;});
   return s+'</svg>';
 }
-function chartCard(title,legend,svg){return `<div class="chartbox" style="margin-bottom:14px"><div class="chartttl">${title}</div><div class="leg" style="display:flex;align-items:center;gap:10px">${legend}${scopeToggle()}</div><div class="svgbox">${svg}</div></div>`;}
+function chartCard(title,legend,svg){return `<div class="chartbox chartcard scope-${chartScope}"><div class="chartttl">${title}</div><div class="leg">${legend}${scopeToggle()}</div><div class="svgbox">${svg}</div></div>`;}
 const legItem=(c,txt,op)=>`<span><i style="background:${c};${op?'opacity:'+op:''}"></i>${txt}</span>`;
+const legLine=txt=>`<span><i class="legline"></i>${txt}</span>`;
 const mns3=MONTHS.map(x=>x.slice(0,3));
 
 /* ═══ Масштаб графиков: месяцы выбранного года ↔ годы за всю историю ═══ */
@@ -142,11 +143,12 @@ function scopeSeries(fn){
 const scopeTtl=y=>chartScope==='year'?'по годам · вся история':chartScope==='ym'?'по месяцам · вся история':`по месяцам · ${y}`;
 function renderTab(){
   ensureUnitTab(); ensureRevTab();
+  updateFilterInfo();
   const y=+document.getElementById('fYear').value;
-  const q=document.getElementById('fSearch').value.trim().toLowerCase();
+  const q=productFilterSummary();
   const el=document.getElementById('page-'+curTab);
   if(!el)return;
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const all=[1,2,3,4,5,6,7,8,9,10,11,12];
   /* месяцы из общего мультивыбора (пусто = все) */
   const sM = (typeof selMonths!=='undefined'&&selMonths.size)?[...selMonths].sort((a,b)=>a-b):all;
@@ -158,8 +160,8 @@ function renderTab(){
   if(curTab==='adv'){
     const rekM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).rek), drrM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).drr);
     const chart=chartCard(`Реклама и ДРР ${scopeTtl(y)}`,
-      legItem('var(--amber)','Реклама, ₽',.7)+legItem('var(--blue)','ДРР.Or%'),
-      chartBL(scopeAxis(),rekM,drrM,{barColor:'var(--amber)',lineColor:'var(--blue)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'ДРР %',lineMax:0.5}));
+      legItem('#B69A72','Реклама, ₽',.85)+legLine('ДРР.Or%'),
+      chartBL(scopeAxis(),rekM,drrM,{barColor:'#B69A72',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'ДРР %',lineMax:0.5}));
     const cols=[
       {l:'Выкуп,шт',t:'Выкуплено штук',fn:(m,f)=>fi(meas(y,m,f).vyks)},
       {l:'Выкуп,руб',t:'Выручка (gross) из финотчёта маркетплейса — что заплатил покупатель. У Ozon — Выручка + Баллы за скидки',fn:(m,f)=>fi(meas(y,m,f).vykr)},
@@ -177,8 +179,8 @@ function renderTab(){
   } else if(curTab==='log'){
     const dostM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).dost), cpsM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).logCPS);
     const chart=chartCard(`Доставка и Log.CPS ${scopeTtl(y)}`,
-      legItem('var(--blue)','Доставка, ₽',.6)+legItem('var(--amber)','Log.CPS (на выкуп)'),
-      chartBL(scopeAxis(),dostM,cpsM,{barColor:'var(--blue)',lineColor:'var(--amber)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'₽',rightTitle:'₽/выкуп'}));
+      legItem('#8296A0','Доставка, ₽',.85)+legLine('Log.CPS (на выкуп)'),
+      chartBL(scopeAxis(),dostM,cpsM,{barColor:'#8296A0',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'₽',rightTitle:'₽/выкуп'}));
     const cols=base.concat([
       {l:'Доставка',t:'Логистика маркетплейса из финотчёта (доставка, приёмка, возмещение издержек)',fn:(m,f)=>fi(meas(y,m,f).dost)},
       {l:'Хранение',t:'Хранение. У WB — из финотчёта; за 2021–2024 добирается из листа «Лог+Хран». У Ozon отдельной статьи нет — входит в Доставку',fn:(m,f)=>fi(meas(y,m,f).hran)},
@@ -198,15 +200,15 @@ function renderTab(){
       {l:'Постоянные',t:'Постоянные расходы (лист расход, «Пост расходы») с откатом на пр. месяц если 0',fn:(m,f)=>fi(meas(y,m,f).postAkr-meas(y,m,f).acr)},
       {l:'Акруалс',t:'Акруалс (отдельный лист Acruals)',fn:(m,f)=>fi(meas(y,m,f).acr)},
       {l:'Пост.Р(+акр)',t:'Постоянные + Акруалс',fn:(m,f)=>fi(meas(y,m,f).postAkr)},
-      {l:'Fix.CPO',noBreak:1,t:'Постоянные всего ÷ Заказ,шт всего — осмысленно только на уровне «Всего», не по артикулам',fn:(m,f)=>{const M0=meas(y,m,f);const ps=hasPost?postSum(m):(M0.postAkr-M0.acr);return fi(DIV(ps,M0.zaks));}},
+      {l:'Fix.CPO',noBreak:1,t:'Постоянные всего ÷ Заказ,шт всего — осмысленно только на уровне «Всего», не по артикулам',fn:(m,f)=>{const M0=meas(y,m,f);const ps=hasPost&&!anyProductFilter()?postSum(m):(M0.postAkr-M0.acr);return fi(DIV(ps,M0.zaks));}},
     ]);
-    tabTables(el,chart,'Постоянные расходы',hasPost?'Fix.CPO из «ПОСТ затраты архив»':'Fix.CPO — добавьте лист «ПОСТ затраты архив»',cols,y,q,sM);
+    tabTables(el,chart,'Постоянные расходы',anyProductFilter()?'Fix.CPO — по выбранным товарам':hasPost?'Fix.CPO из «ПОСТ затраты архив»':'Fix.CPO — добавьте лист «ПОСТ затраты архив»',cols,y,q,sM);
   } else if(curTab==='check'){
     const bars=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).zaks);
     const line=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).srchek);
     const chart=chartCard(`Заказ,шт и Ср.Чек ${scopeTtl(y)}`,
-      legItem('var(--blue)','Заказ,шт',.5)+legItem('var(--amber)','Ср.Чек Заказа'),
-      chartBL(scopeAxis(),bars,line,{barColor:'var(--blue)',lineColor:'var(--amber)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
+      legItem('#8296A0','Заказ,шт',.85)+legLine('Ср.Чек Заказа'),
+      chartBL(scopeAxis(),bars,line,{barColor:'#8296A0',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
     const cols=[
       {l:'Заказ,шт',t:'Заказано штук',fn:(m,f)=>fi(meas(y,m,f).zaks)},
       {l:'Выкуп,шт',t:'Выкуплено штук',fn:(m,f)=>fi(meas(y,m,f).vyks)},
@@ -232,7 +234,7 @@ function renderTab(){
   enableSort(el);   /* сортировка по клику на заголовок */
 }
 function renderProfit(el,y,q){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const all=[1,2,3,4,5,6,7,8,9,10,11,12];
   const nowY=new Date().getFullYear(),curMonth=(y===nowY)?Math.max(1,new Date().getMonth()):12;
   const ytd=all.filter(m=>m<=curMonth);
@@ -250,10 +252,10 @@ function renderProfit(el,y,q){
   const prfS=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).pribFact);
   const mlnF=v=>v?(v/1e6).toFixed(1).replace('.',','):'';
   const margN=revS.map((v,i)=>v?Math.round(prfS[i]/v*100)+'%':'');
-  const dyn=chartCard(`Выручка и прибыль · ${scopeTtl(y)}`,
-    legItem('var(--green)','Выручка, млн ₽',.85)+legItem('#B7D9C4','Пр.Факт, млн ₽',.85)
+  const dyn=chartCard(`Чистая прибыль · ${scopeTtl(y)}`,
+    legItem('var(--green)','Пр.Факт, млн ₽',.85)
       +legItem('var(--ink3)','% маржи — в скобках у прибыли',.5),
-    chartGrouped(scopeAxis(),revS,prfS,mlnF,'млн ₽',margN));
+    chartGrouped(scopeAxis(),prfS,[],mlnF,'млн ₽',margN,true));
   /* ── Таблица 1: Прибыль.Факт по годам (данные под верхними барами) ── */
   const yCols=['Выручка','Пр.Опер','Пост+акр','Реклама','Пр.Факт','Ф%'];
   let tYear='<thead><tr><th>Год</th>'
@@ -287,38 +289,38 @@ function renderProfit(el,y,q){
       <div class="chartbox"><div class="chartttl">Прибыль YTD (янв → ${MONTHS[curMonth-1].toLowerCase()})</div><div style="max-width:460px">${ytdBars}</div></div>
     </div>
     ${section('Прибыль по годам','Пр.Опер, Пост+акр, Реклама, Пр.Факт и YTD за каждый год',tYear)}
-    <div class="chartbox"><div class="chartttl">Помесячно, млн ₽: ${y} vs ${y-1}</div>
+    <div class="chartbox compact-chart"><div class="chartttl">Помесячно, млн ₽: ${y} vs ${y-1}</div>
       <div class="leg">${legItem('var(--green)',y,'')+legItem('#B7D9C4',y-1,'')}</div>
       <div style="max-width:760px">${mom}</div></div>
     ${section(`Помесячно · ${y} vs ${y-1}`,'Δ год — изменение чистой прибыли к прошлому году',tMonth)}`;
 }
 /* сгруппированные столбцы: две серии рядом в слоте, с нулевой осью и подписями */
-function chartGrouped(labels,s1,s2,fmt,axisTitle,notes){
-  const W=(labels.length>20)?920:760,H=205,pL=46,pR=10,pT=22,pB=26,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/n;
+function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false){
+  const W=(labels.length>20)?1120:800,H=250,pL=52,pR=14,pT=26,pB=32,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/Math.max(1,n);
   const vals=s1.concat(s2).map(v=>v||0);
   const top=niceCeil(Math.max(0,...vals)||1), rawMin=Math.min(0,...vals), bot=rawMin<0?-niceCeil(-rawMin):0;
   const range=(top-bot)||1;
   const yOf=v=>pT+ih*((top-v)/range), zy=yOf(0), hOf=v=>Math.abs(v)/range*ih;
-  const bwid=bw*0.30,gap=bw*0.08;
+  const bwid=Math.min(bw*(single?0.52:0.31),single?50:34),gap=Math.min(bw*0.08,7);
   /* при Мес×Год точек под 70 — подписи прореживаем: каждая 5-я + обязательно последняя */
   let lastI=-1; for(let i=0;i<n;i++){ if((s1[i]||0)||(s2[i]||0))lastI=i; }
-  const show=i=>n<=14||i%5===0||i===lastI;
-  let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:Comfortaa">`;
+  const show=i=>n<=14||i%6===0||i===lastI;
+  let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
   /* сетка + шкала слева (млн ₽), ноль выделен */
   for(let g=0;g<=4;g++){ const val=top-range*g/4, yy=yOf(val);
     s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity="0.5"/>`;
-    s+=`<text x="${pL-6}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--ink3)">${fmt(val)||'0'}</text>`; }
+    s+=`<text x="${pL-6}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${fmt(val)||'0'}</text>`; }
   s+=`<text transform="rotate(-90 12 ${(pT+ih/2).toFixed(1)})" x="12" y="${(pT+ih/2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${axisTitle||'млн ₽'}</text>`;
   s+=`<line x1="${pL}" y1="${zy.toFixed(1)}" x2="${W-pR}" y2="${zy.toFixed(1)}" stroke="var(--border2)" stroke-width="1.4"/>`;
   labels.forEach((L,i)=>{ const cx=pL+bw*i+bw/2;
-    [[s1[i],'var(--green)','var(--red)',-1,0],[s2[i],'#B7D9C4','#E3AFAF',1,1]].forEach(([v,colPos,colNeg,side,isPrf])=>{
-      const val=v||0,h=hOf(val),x=side<0?cx-bwid-gap/2:cx+gap/2,yy=val>=0?zy-h:zy,col=val<0?colNeg:colPos;
-      s+=`<rect x="${x.toFixed(1)}" y="${yy.toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}"/>`;
+    (single?[[s1[i],'var(--green)','var(--red)',0,1]]:[[s1[i],'var(--green)','var(--red)',-1,0],[s2[i],'#B7D9C4','#E3AFAF',1,1]]).forEach(([v,colPos,colNeg,side,isPrf])=>{
+      const val=v||0,h=hOf(val),x=side===0?cx-bwid/2:side<0?cx-bwid-gap/2:cx+gap/2,yy=val>=0?zy-h:zy,col=val<0?colNeg:colPos;
+      s+=`<rect x="${x.toFixed(1)}" y="${yy.toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}"><title>${L||''} ${fmt(val)}${single&&notes?.[i]?' ('+notes[i]+')':''}</title></rect>`;
       /* маржа — в скобках рядом со значением прибыли, мельче основного числа */
-      const nt=(isPrf&&notes&&notes[i]&&show(i))?`<tspan font-size="6.5" font-weight="600" fill="var(--ink3)"> (${notes[i]})</tspan>`:'';
-      if(val&&show(i))s+=`<text x="${(x+bwid/2).toFixed(1)}" y="${(val>=0?yy-3:zy+h+9).toFixed(1)}" text-anchor="middle" font-size="8" fill="${val<0?'var(--red)':'var(--ink3)'}" font-weight="700">${fmt(val)}${nt}</text>`;
+      const nt=(isPrf&&notes&&notes[i]&&show(i))?`<tspan font-size="8" font-weight="500" fill="var(--ink3)"> (${notes[i]})</tspan>`:'';
+      if(val&&show(i))s+=`<text x="${(x+bwid/2).toFixed(1)}" y="${(val>=0?yy-3:zy+h+9).toFixed(1)}" text-anchor="middle" font-size="10" fill="${val<0?'var(--red)':'var(--ink3)'}" font-weight="700">${fmt(val)}${nt}</text>`;
     });
-    s+=`<text x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9" fill="var(--ink3)">${L}</text>`;
+    s+=`<text x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="10" fill="var(--ink3)">${L}</text>`;
   });
   return s+'</svg>';
 }
@@ -342,7 +344,7 @@ function unitCols(y){
   return out;
 }
 function renderUnit(el,y,q,sM){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const K=meas(y,sM,searchOK);
   const pu=(k,f)=>k.vyks?k[f]/k.vyks:0;
   const rev=scopeSeries((yy,mm)=>pu(meas(yy,mm,searchOK),'vykr'));
@@ -464,7 +466,7 @@ function revCols(y){
   ];
 }
 function renderRevenue(el,y,q,sM){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   /* два графика: рубли (выкуп) и штуки (заказ vs выкуп) — каждый со своим масштабом */
   const zakR=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).zakr);
   const vykR=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).vykr);
@@ -477,8 +479,8 @@ function renderRevenue(el,y,q,sM){
     legItem('var(--green)','Заказ, млн ₽',.85)+legItem('#B7D9C4','Выкуп, млн ₽',.85),
     chartGrouped(scopeAxis(),zakR,vykR,mlnF,'млн ₽'));
   const chartSht=chartCard(`Заказы и выкупы, шт + выкупаемость · ${scopeTtl(y)}`,
-    legItem('#9DB8A4','Заказ, шт',.7)+legItem('var(--blue)','Выкуп %'),
-    chartBL(scopeAxis(),zakS,vkpS,{barColor:'#9DB8A4',lineColor:'var(--blue)',
+    legItem('#9DB8A4','Заказ, шт',.85)+legLine('Выкуп %'),
+    chartBL(scopeAxis(),zakS,vkpS,{barColor:'#9DB8A4',lineColor:'var(--chart-line)',
       lineFmt:v=>(v*100).toFixed(0)+'%',barFmt:kf,leftTitle:'шт',rightTitle:'Выкуп %',lineMax:1}));
 
   const revSub=(()=>{
@@ -527,7 +529,7 @@ function sizeAggOf(){
   return (co&&co.sizeAgg)||null;
 }
 function revBreakdownSized(cols,y,q,months){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const mset=new Set(months||[1,2,3,4,5,6,7,8,9,10,11,12]);
   const acc={},ord={};
   for(const r of M.obshiy){ if((y&&r.y!==y)||!mset.has(r.m)||!searchOK(r))continue;
@@ -589,3 +591,4 @@ function toggleSize(id,el){
   document.querySelectorAll('tr.'+id).forEach(tr=>tr.style.display=open?'none':'');
   el.textContent=(open?'▸ ':'▾ ');
 }
+

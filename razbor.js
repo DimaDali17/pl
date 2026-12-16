@@ -34,7 +34,7 @@ function chartWaterfall(k){
   const st=rzSteps(k);
   const W=920,BH=24,GAP=7,PADL=185,PADR=130,H=st.length*(BH+GAP)+10;
   const base=Math.max(k.rozn,1), sc=(W-PADL-PADR)/base;
-  let run=0,y=6,s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:Comfortaa">`;
+  let run=0,y=6,s=`<svg viewBox="0 0 ${W} ${H}" class="plot waterfall" role="img">`;
   st.forEach(step=>{
     let x0,w,col;
     if(step.t==='sub'||step.t==='add'){
@@ -76,7 +76,7 @@ function rzStepTable(y,searchOK,months){
 
 /* ═══════════ ВКЛАДКА «РАЗБОР» ═══════════ */
 function renderRazbor(el,y,q,sM){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const K=meas(y,sM,searchOK);
   if(!K.rozn){ el.innerHTML=rzStub(); return; }
   const per=sM.length<12?' · '+MONTHS[sM[0]-1]:'';
@@ -110,15 +110,15 @@ function rzCols(y){
   ];
 }
 function renderKomWB(el,y,q,sM){
-  const searchOK=r=>!q||r.paG.toLowerCase().includes(q); searchOK.agg=true;
+  const searchOK=productFilter();
   const K=meas(y,sM,searchOK);
   if(!K.rozn){ el.innerHTML=rzStub(); return; }
   const all=[1,2,3,4,5,6,7,8,9,10,11,12];
   const komM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).kom);
   const pctM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).komRoznP);
   const chart=chartCard(`Комиссия МП и её доля от розничной · ${scopeTtl(y)}`,
-    legItem('var(--red)','Комиссия, ₽',.55)+legItem('var(--blue)','Ком% от розничной'),
-    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--red)',lineColor:'var(--blue)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineMax:0.5}));
+    legItem('var(--red)','Комиссия, ₽',.55)+legLine('Ком% от розничной'),
+    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--red)',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineMax:0.5}));
   const sub=`структура: вознаграждение ${fp1(K.vvP+K.ekvairP+K.pvzP)} (в т.ч. базовое ${fp1(K.vvP)} · эквайринг ${fp1(K.ekvairP)} · ПВЗ ${fp1(K.pvzP)}) · НДС ${fp1(K.vvNdsP)} — от розничной`
     +(Math.abs(K.komOther)>1?` · ⚠ не разложено: ${fi(K.komOther)} ₽`:'');
   tabTables(el,chart,'Комиссия',sub,rzCols(y),y,q,sM);
@@ -131,3 +131,4 @@ function rzStub(){
     вознаграждение приходит одной строкой, без разбивки на вознаграждение / НДС / эквайринг / ПВЗ.
     Смотрите вкладку P&amp;L и кнопку «без Баллов».</div>`;
 }
+
