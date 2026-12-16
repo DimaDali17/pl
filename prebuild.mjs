@@ -11,6 +11,7 @@
    ═══════════════════════════════════════════════════════════════ */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import vm from 'node:vm';
 import * as XLSX from 'xlsx';
@@ -340,6 +341,20 @@ async function listSources() {
   return out;
 }
 
+/* WB detail_<number> is the report identity, not the Google Drive file ID.
+   A report appearing in both accounts is ambiguous: do not guess its owner. */
+const wbReportId = name => (String(name).match(/detail[_ -]*(\d+)/i)||[])[1] || null;
+function checkCrossCompanyReports(files) {
+  const seen = new Map();
+  for (const f of files) {
+    const id = wbReportId(f.name);
+    if (!id) continue;
+    const prev = seen.get(id);
+    if (prev && prev.co !== f.co) die(`Финотчёт №${id} одновременно в ${prev.co} и ${f.co} — проверьте правильную папку`);
+    if (!prev) seen.set(id,f);
+  }
+}
+
 /* ═══════════ КЭШ ПО ФАЙЛАМ (без склейки всего финотчёта в RAM) ═══════════ */
 async function buildWbfin(files, co) {
   const mine = files.filter(f => f.co === co).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
@@ -348,7 +363,23 @@ async function buildWbfin(files, co) {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const parts = [];
   const CANON = HEAD.map(esc).join(',');
-  let hit = 0, miss = 0, lineCount = 0, bytes = 0;
+  let hit = 0, miss = 0, lineCount = 0, bytes = 0, duplicates = 0;
+  const seenReports = new Map();
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  // Only for conflicting copies of the same WB report ID: compare logical rows,
+  // even when a re-export changed their order. Reuse the production CSV parser
+  // so quoted commas and newlines are handled identically.
+  let parseRows;
+  function multisetHash(csv) {
+    if (!parseRows) {
+      const ctx = vm.createContext({});
+      vm.runInContext(fs.readFileSync(srcPath('parsers.js'),'utf8'),ctx);
+      parseRows = vm.runInContext('parseCSV',ctx);
+    }
+    const rows = parseRows(csv).slice(1).filter(r=>!r.every(c=>String(c).trim()===''));
+    const hashes = rows.map(r=>sha(JSON.stringify(r))).sort();
+    return sha(hashes.join(''));
+  }
 
   for (const f of mine) {
     const key = `${CACHE_VER}_${f.id}_${String(f.modifiedTime).replace(/[^0-9a-zA-Z]/g, '')}.csv`;
@@ -364,12 +395,30 @@ async function buildWbfin(files, co) {
     if (nl < 0) continue;
     const h = csv.slice(0, nl);
     if (h !== CANON) { warn(`${co}: «${f.name}» — неканоническая шапка, пропущен. Шапка: ${h.slice(0, 200)}`); continue; }
+    /* WB assigns one unique number to each financial report. Drive allows
+       multiple files with the same name/number, so its file ID is not a report ID.
+       Skip ONLY proven equal copies of the same report. Different versions
+       with the same report number require inspection. */
+    const reportId = wbReportId(f.name);
+    const reportKey = reportId ? 'id:' + reportId : 'name:' + f.name.trim().toLowerCase();
+    const digest = sha(csv);
+    const previous = seenReports.get(reportKey);
+    if (previous) {
+      const same = previous.digest === digest ||
+        multisetHash(fs.readFileSync(previous.cp, 'utf8')) === multisetHash(csv);
+      if (!same) die(`${co}: один номер финотчёта, но разное содержимое: «${previous.name}» и «${f.name}» — проверьте версии на Диске`);
+      duplicates++;
+      warn(`${co}: точная копия финотчёта «${f.name}» пропущена (уже есть «${previous.name}»)`);
+      continue;
+    }
+    seenReports.set(reportKey,{cp, name:f.name, digest});
+
     /* Только пути, не CSV-тексты. Сохраняем исходный порядок файлов и строк. */
     parts.push(cp);
     lineCount += csv.split('\n').length - 1;
     bytes += Buffer.byteLength(csv.slice(nl + 1));
   }
-  log(`${co}: ${mine.length} файлов (кэш ${hit}, распаковано ${miss})`);
+  log(`${co}: ${mine.length} файлов (кэш ${hit}, распаковано ${miss}, исключено копий ${duplicates})`);
   log(`${co}: строк ${lineCount}, ${((bytes + Buffer.byteLength(CANON) + parts.length) / 1e6).toFixed(1)} МБ`);
   return {
     lineCount,
@@ -495,6 +544,7 @@ const t0 = Date.now();
 const files = await listSources();
 log(`источников на Диске: ${files.length}`);
 if (!files.length) await diagnoseDrive();
+checkCrossCompanyReports(files);
 
 const texts = await fetchSheets();
 texts.wbfin_ezfr = await buildWbfin(files, 'EZFR');
