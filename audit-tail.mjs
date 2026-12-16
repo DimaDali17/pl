@@ -22,9 +22,11 @@ const period = s => { const md=s.match(/\d{2}\.\d{2}\.\d{4}/g)||[]; return md.le
 function multisetIntersection(a,b){let i=0,j=0,n=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;n++;}else if(a[i]<b[j])i++;else j++;}return n;}
 const fileOut = f => ({co:f.co,name:f.name,reportId:f.reportId,rows:f.rows,stats:f.stats});
 const summarize = rows => {
-  const sums={zaks:0,vyks:0,zaksRep:0,vykr:0,kom:0,perem:0};
+  const sums={zaks:0,vyks:0,zaksRep:0,vykr:0,kom:0,perem:0,dost:0,hran:0,nalog:0,komp:0,rek:0,post:0,shtraf:0,acr:0};
   for(const r of rows)for(const k of Object.keys(sums))sums[k]+=Number(r[k])||0;
   Object.keys(sums).forEach(k=>sums[k]=Math.round(sums[k]));
+  sums.pribOper=sums.vykr-sums.kom-sums.perem-sums.dost-sums.hran-sums.nalog+sums.komp;
+  sums.pribFact=sums.pribOper-sums.post-sums.rek-sums.shtraf-sums.acr;
   return sums;
 };
 try {
@@ -88,55 +90,38 @@ try {
   }
   result.comparedOverlappingPeriodPairs=pairCount;
   result.possibleOverlapCount=partialCount;result.anyOverlapCount=anyOverlapCount;
+  result.highShareCandidates=near.filter(a=>a.share>=50).sort((a,b)=>b.share-a.share);
   result.nearDuplicates=near.sort((a,b)=>b.common-a.common).slice(0,30);
   result.unparsedDateFiles=out.filter(f=>!f.period).length;
   for(const company of Object.values(result.rawMonthly))for(const m of Object.values(company))m.vykr=Math.round(m.vykr);
-  // Audit raw reference IDs of the reports for the last two completed December weeks.
-  // Srid is an order-item ID, not a row ID; duplicates of equal sale/return signatures
-  // across different reports are candidates, not proof.
-  const recent=files.filter(f=>{ const p=period(f.name); return p&&p[1]>=Date.UTC(2026,10,30); });
-  const recentMeta={files:recent.length,read:0,withSrid:0,withRowId:0,events:0,repeatedSaleSignatures:0,duplicateRowIds:0,signatureExamples:[],rowIdExamples:[],unavailable:[]};
-  const eventSeen=new Map(), idSeen=new Map();
-  for(const f of recent){
-    try{
-      const wb=XLSX.read(await f.read(),{type:'buffer',cellDates:true});
-      const a=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});
-      const h=(a.shift()||[]).map(norm);
-      const ix=(...names)=>names.map(norm).map(n=>h.indexOf(n)).find(n=>n>=0)??-1;
-      const srid=ix('Srid','srid','SRID'),rid=ix('rrd_id','rrdid','rrd id','ID строки отчёта','ID строки отчета','ID строки финансового отчета');
-      recentMeta.read++;
-      if(srid>=0)recentMeta.withSrid++;
-      if(rid>=0)recentMeta.withRowId++;
-      const ir=ix('Обоснование для оплаты'),it=ix('Тип документа'),id=ix('Дата продажи'),ia=ix('Артикул поставщика'),iq=ix('Кол-во'),iv=ix('Вайлдберриз реализовал Товар (Пр)'),ip=ix('К перечислению Продавцу за реализованный Товар');
-      for(const row of a){
-        if(rid>=0&&row[rid]!=null&&String(row[rid]).trim()&&String(row[rid]).trim()!=='0'){
-          const key=f.co+'|'+String(row[rid]).trim(),old=idSeen.get(key);
-          if(old&&old!==f.name){recentMeta.duplicateRowIds++;if(recentMeta.rowIdExamples.length<15)recentMeta.rowIdExamples.push([old,f.name]);}
-          if(!old)idSeen.set(key,f.name);
-        }
-        if(srid<0||row[srid]==null||!String(row[srid]).trim())continue;
-        if(!['Продажа','Возврат'].includes(String(row[ir]||'').trim()))continue;
-        recentMeta.events++;
-        const key=hash(JSON.stringify([f.co,cellToStr(row[srid]),...([ir,it,id,ia,iq,iv,ip].map(j=>cellToStr(row[j])))]));
-        const old=eventSeen.get(key);
-        if(old&&old!==f.name){recentMeta.repeatedSaleSignatures++;if(recentMeta.signatureExamples.length<15)recentMeta.signatureExamples.push([old,f.name]);}
-        if(!old)eventSeen.set(key,f.name);
-      }
-    }catch(e){recentMeta.unavailable.push({name:f.name,error:e?.name||'Error'});}
+  const seen=new Set(), removeIds=new Set();
+  for(const f of out){
+    const key=f.reportId&&f.rows?f.co+'|'+f.reportId+'|'+f.fingerprintHash:null;
+    if(key&&seen.has(key))removeIds.add(f.id);else if(key)seen.add(key);
+    delete f.fingerprint;
   }
-  result.recentRawIdAudit=recentMeta;
-  // Do not keep hashes while executing the actual P&L model.
-  for(const f of out)delete f.fingerprint;
-  const model=await runModel(texts);
-  result.errors=(model.diag||[]).filter(d=>d.status==='err');
-  for(const co of ['EF','EZFR','OZON','CONS']){
-    const ob=model.co[co]?.ob||[];
-    const years={};const months={};
-    for(const [k,rs] of group(ob,r=>String(r.y))){years[k]=summarize(rs);}
-    for(const [k,rs] of group(ob,r=>r.y+'-'+String(r.m).padStart(2,'0'))){if(Number(k.slice(0,4))>=2025)months[k]=summarize(rs);}
-    result.summary[co]={all:summarize(ob),years,months};
-  }
-  result.diagnostics=(model.diag||[]).filter(d=>/источник заказов|Финотчёт: потери выкупов|Сверка выкупов|report: охват|Выкупы: добор из report|финотчёт WB/.test(d.name));
+  result.removedDuringSimulation=out.filter(f=>removeIds.has(f.id)).map(fileOut);
+  const oldModel=await runModel({...texts});
+  const filtered=files.filter(f=>!removeIds.has(f.id));
+  const dedupTexts={...texts,wbfin_ef:await buildWbfin(filtered,'EF'),wbfin_ezfr:await buildWbfin(filtered,'EZFR')};
+  const fixedModel=await runModel(dedupTexts);
+  const reportModel=(model)=>{
+    const summary={};
+    for(const co of ['EF','EZFR','OZON','CONS']){
+      const ob=model.co[co]?.ob||[];
+      const years={};const months={};
+      for(const [k,rs] of group(ob,r=>String(r.y))){years[k]=summarize(rs);}
+      for(const [k,rs] of group(ob,r=>r.y+'-'+String(r.m).padStart(2,'0'))){if(Number(k.slice(0,4))>=2025)months[k]=summarize(rs);}
+      summary[co]={all:summarize(ob),years,months};
+      // Model accrual rows have the same source as M.acruals; assert the sums match.
+      const acr=(model.co[co]?.acr||[]).reduce((a,r)=>a+(Number(r.acr)||0),0);
+      if(Math.round(acr)!==summary[co].all.acr)throw Error('Accrual comparison mismatch');
+    }
+    return summary;
+  };
+  result.errors=(fixedModel.diag||[]).filter(d=>d.status==='err');
+  result.before=reportModel(oldModel);result.after=reportModel(fixedModel);
+  result.diagnostics=(fixedModel.diag||[]).filter(d=>/источник заказов|Финотчёт: потери выкупов|Сверка выкупов|report: охват|Выкупы: добор из report|финотчёт WB/.test(d.name));
   result.elapsedSec=Math.round((Date.now()-started)/1000);
   console.log=originalLog;
   const key=crypto.randomBytes(32),iv=crypto.randomBytes(12);
