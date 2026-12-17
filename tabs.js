@@ -86,12 +86,21 @@ function plotLabels(candidates,bounds){
 }
 function chartBL(labels,bars,line,o={}){
   const n=labels.length,W=n>20?1120:800,H=255,pL=58,pR=58,pT=25,pB=34,iw=W-pL-pR,ih=H-pT-pB,bw=iw/Math.max(1,n);
-  const bars2=o.bars2||null,values=bars.concat(bars2||[]),maxB=niceCeil(Math.max(1,...values));
-  const minVal=Math.min(0,...values),minB=minVal<0?-niceCeil(-minVal):0,range=maxB-minB;
+  const bars2=o.bars2||null,values=bars.concat(bars2||[]),minVal=Math.min(0,...values),maxVal=Math.max(0,...values);
+  const maxB=o.lineSigned&&maxVal===0&&minVal<0?0:niceCeil(Math.max(1,maxVal));
+  const minB=minVal<0?-niceCeil(-minVal):0,range=(maxB-minB)||1;
   const by=v=>pT+ih*(maxB-v)/range,zero=by(0);
-  const lv=line.filter(v=>isFinite(v)&&v>0),hasLine=lv.length>0;
-  let maxL=niceCeil(lv.length?Math.max(...lv):1);if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
-  const cx=i=>pL+bw*(i+.5),ly=v=>pT+ih-(Math.min(Math.max(v,0),maxL)/maxL*ih);
+  const validLine=v=>Number.isFinite(v)&&(o.lineSigned||v>0);
+  const lv=line.filter(validLine),hasLine=lv.length>0;
+  let maxL=niceCeil(lv.length?Math.max(0,...lv):1),minL=0;
+  if(o.lineSigned){
+    const high=Math.max(0,...lv),low=Math.min(0,...lv);
+    // Match the zero baseline of the two axes when the same sign range permits it.
+    if(minB<0&&maxB>0){const f=maxB/range;const span=niceCeil(Math.max(high/f,-low/(1-f),.0001));maxL=span*f;minL=-span*(1-f);}
+    else if(minB<0&&maxB===0&&high===0){maxL=0;minL=-niceCeil(-low||.01);}
+    else {minL=low<0?-niceCeil(-low):0;maxL=high>0?niceCeil(high):minL<0?0:.01;}
+  }else if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
+  const cx=i=>pL+bw*(i+.5),ly=v=>pT+ih*(maxL-Math.min(Math.max(v,minL),maxL))/((maxL-minL)||1);
   const bc=o.barColor||'var(--chart-neutral)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
   const lt=o.leftTitle||'',rt=o.rightTitle||'',candidates=[];
   let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
@@ -99,7 +108,7 @@ function chartBL(labels,bars,line,o={}){
     const yy=pT+ih*(1-g/4),value=minB+range*g/4;
     s+=`<line x1="${pL}" y1="${yy.toFixed(1)}" x2="${W-pR}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1"${g?' opacity="0.55"':''}/>`;
     s+=`<text x="${pL-7}" y="${(yy+3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink3)">${plotEsc(bf(value)||'0')}</text>`;
-    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="10" fill="${lc}">${g?plotEsc(lf(maxL*g/4)):'0'}</text>`;
+    if(hasLine)s+=`<text x="${W-pR+7}" y="${(yy+3).toFixed(1)}" text-anchor="start" font-size="10" fill="${lc}">${plotEsc(lf(minL+(maxL-minL)*g/4))}</text>`;
   }
   if(minB<0)s+=`<line x1="${pL}" y1="${zero}" x2="${W-pR}" y2="${zero}" stroke="var(--border2)"/>`;
   if(lt)s+=`<text transform="rotate(-90 13 ${pT+ih/2})" x="13" y="${pT+ih/2}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ink3)">${plotEsc(lt)}</text>`;
@@ -109,16 +118,16 @@ function chartBL(labels,bars,line,o={}){
     let last=-1;series.forEach((v,i)=>{if(v)last=i;});
     series.forEach((v,i)=>{
       const x=cx(i)+(side===0?0:side*(width+gap)/2),y=Math.min(by(v),zero),h=Math.abs(by(v)-zero);
-      s+=`<rect x="${(x-width/2).toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${color}" opacity="${opacity}"><title>${plotEsc(labels[i]||'')} ${plotEsc(name||'')} ${plotEsc(bf(v)||'0')}</title></rect>`;
+      s+=`<rect x="${(x-width/2).toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${v<0&&o.negativeBarColor?o.negativeBarColor:color}" opacity="${opacity}"><title>${plotEsc(labels[i]||'')} ${plotEsc(name||'')} ${plotEsc(bf(v)||'0')}</title></rect>`;
       if(v&&(n<=14||i%6===0||i===last))candidates.push({x,y:v>=0?y-5:y+h+12,text:bf(v),size:10,fill:'var(--ink2)',priority:priority+(i===last?10:0)});
     });
   }
   drawBars(bars,bc,bars2?-1:0,30,o.barName,bars2 ? .82 : .68);
   if(bars2)drawBars(bars2,o.bar2Color||'var(--green)',1,50,o.bar2Name||'Выкуп',1);
-  const seg=[];line.forEach((v,i)=>{if(isFinite(v)&&v>0)seg.push(`${cx(i).toFixed(1)},${ly(v).toFixed(1)}`);});
-  if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
-  let lastL=-1;line.forEach((v,i)=>{if(isFinite(v)&&v>0)lastL=i;});
-  line.forEach((v,i)=>{if(isFinite(v)&&v>0){
+  const segments=[];let seg=[];line.forEach((v,i)=>{if(validLine(v))seg.push(`${cx(i).toFixed(1)},${ly(v).toFixed(1)}`);else if(seg.length){segments.push(seg);seg=[];}});if(seg.length)segments.push(seg);
+  for(const seg of segments)if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
+  let lastL=-1;line.forEach((v,i)=>{if(validLine(v))lastL=i;});
+  line.forEach((v,i)=>{if(validLine(v)){
     s+=`<circle cx="${cx(i).toFixed(1)}" cy="${ly(v).toFixed(1)}" r="1.8" fill="${lc}"><title>${plotEsc(labels[i]||'')} ${plotEsc(lf(v))}</title></circle>`;
     if(n<=8||i%Math.max(2,Math.ceil(n/8))===0||i===lastL)candidates.push({x:cx(i),y:ly(v)-7,text:lf(v),size:9.5,fill:lc,weight:500,priority:20+(i===lastL?10:0)});
   }});
@@ -268,6 +277,34 @@ function renderTab(){
   enableSort(el);   /* сортировка по клику на заголовок */
   scheduleFit();
 }
+/* Контрфактическая прибыль: историческая комиссия в той же базе (розничная
+   после согласованной скидки, до скидки площадки). Суммы факта не изменяются. */
+function commissionScenarios(filt){
+  const months=selMonthsArr(),years=scopeYears(),stats=years.map(y=>({y,...meas(y,months,filt)}));
+  const baseline=(a,b)=>{const s=stats.filter(k=>k.y>=a&&k.y<=b&&k.rozn>0);
+    const rozn=s.reduce((v,k)=>v+k.rozn,0);return s.length===b-a+1&&rozn>0?s.reduce((v,k)=>v+k.kom,0)/rozn:null;};
+  const early=baseline(2021,2023),recent=baseline(2024,2025);
+  if(early===null||recent===null)return null;
+  const fact=stats.map(k=>k.pribFact),project=r=>stats.map(k=>k.pribFact+k.kom-k.rozn*r);
+  return {months,stats,early,recent,fact,old:project(early),newer:project(recent)};
+}
+function renderCommissionScenarios(filt){
+  if(curCo!=='EF')return '';
+  const c=commissionScenarios(filt);if(!c)return '';
+  const years=c.stats.map(k=>String(k.y)),vals=c.fact.concat(c.old,c.newer);
+  const max=niceCeil(Math.max(1,...vals)),min=Math.min(0,...vals),bot=min<0?-niceCeil(-min):0;
+  const fmt=v=>v?(v/1e6).toFixed(1).replace('.',','):'';
+  const unit='млн ₽',percent=r=>(r*100).toFixed(2).replace('.',',')+'%';
+  const card=(title,vs)=>`<div class="chartbox compact-chart"><div class="chartttl">${title}</div><div class="leg">${legItem('var(--green)','Чистая прибыль, млн ₽')}</div>${chartGrouped(years,vs,[],fmt,unit,vs.map((v,i)=>c.stats[i].vykr?Math.round(v/c.stats[i].vykr*100)+'%':''),true,{scaleMax:max,scaleMin:bot})}</div>`;
+  const last=c.stats.length-1,delta=v=>fi(v[last]-c.fact[last]);
+  const period=c.months.map(m=>mns3[m-1]).join(', ');
+  return `<details class="commission-scenarios"><summary>Прибыль при исторической комиссии WB</summary><div class="sm2">Выбранные месяцы: ${period}. Ставки взвешены по розничному обороту (до скидки WB). Прибыль = факт + фактическая комиссия − розничный оборот × ставка. Все остальные расходы и налоги зафиксированы.</div>`
+    +card('Факт · комиссия каждого года',c.fact)
+    +card('Уровень 2021–2023 · '+percent(c.early),c.old)
+    +card('Уровень 2024–2025 · '+percent(c.recent),c.newer)
+    +`<div class="sm2">Разница к факту за ${years[last]}: 2021–2023 — ${delta(c.old)} ₽ · 2024–2025 — ${delta(c.newer)} ₽</div></details>`;
+}
+
 function renderProfit(el,y,q){
   const searchOK=productFilter();
   const all=[1,2,3,4,5,6,7,8,9,10,11,12];
@@ -319,6 +356,7 @@ function renderProfit(el,y,q){
 
   el.innerHTML=`
     ${dyn}
+    ${renderCommissionScenarios(searchOK)}
     <div class="chartgrid">
       <div class="chartbox"><div class="chartttl">Прибыль.Факт по годам</div><div style="max-width:460px">${yearBars}</div></div>
       <div class="chartbox"><div class="chartttl">Прибыль YTD (янв → ${MONTHS[curMonth-1].toLowerCase()})</div><div style="max-width:460px">${ytdBars}</div></div>
@@ -334,7 +372,7 @@ function renderProfit(el,y,q){
    The prior-year profit uses an outline of the SAME green, not another hue. */
 function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false,opts={}){
   const W=labels.length>20?1120:800,H=250,pL=52,pR=14,pT=26,pB=32,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/Math.max(1,n);
-  const vals=s1.concat(s2).map(v=>v||0),top=niceCeil(Math.max(0,...vals)||1),rawMin=Math.min(0,...vals),bot=rawMin<0?-niceCeil(-rawMin):0;
+  const vals=s1.concat(s2).map(v=>v||0),top=opts.scaleMax??niceCeil(Math.max(0,...vals)||1),rawMin=Math.min(0,...vals),bot=opts.scaleMin??(rawMin<0?-niceCeil(-rawMin):0);
   const range=(top-bot)||1,yOf=v=>pT+ih*((top-v)/range),zy=yOf(0),hOf=v=>Math.abs(v)/range*ih;
   const bwid=Math.min(bw*(single ? .52 : .31),single?50:34),gap=Math.min(bw*.08,7),candidates=[];
   const c1=opts.first||'var(--green)',c2=opts.second||'var(--green)';

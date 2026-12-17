@@ -202,3 +202,9 @@ tbody tr.incomplete td{color:var(--ink3);font-style:italic;background:repeating-
   .barrow .lbl{width:95px;overflow-wrap:anywhere}
   .barrow .num{width:76px}
 }
+
+.commission-scenarios{max-width:850px;margin:0 0 16px;padding:12px 14px;background:var(--card);border:1px solid var(--border);border-radius:11px;min-width:0}
+.commission-scenarios summary{cursor:pointer;color:var(--ink2);font-size:13px;font-weight:600}
+.commission-scenarios[open] summary{margin-bottom:10px}
+.commission-scenarios .sm2{margin-bottom:12px;line-height:1.55}
+.commission-scenarios .chartbox{margin:0 0 10px;padding:10px 12px}

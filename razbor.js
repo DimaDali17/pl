@@ -109,19 +109,46 @@ function rzCols(y){
     {l:'Ком%реализ',   t:'Комиссия ÷ Реализовано',                      fn:(m,f)=>fp1(meas(y,m,f).komP)},
   ];
 }
+/* Commission is always shown net of Ozon points, independent of the P&L toggle.
+   CONS already contains net Ozon rows, so no repeat subtraction. */
+function commissionMeasure(y,m,f){const k=meas(y,m,f);return curCo==='OZON'?nbAdjustOz(k):k;}
+function commissionCols(y){
+  const col=(l,t,fn)=>({l,t,fn:(m,f)=>fn(commissionMeasure(y,m,f))});
+  const oz=curCo==='OZON',cons=curCo==='CONS',a=[];
+  if(!oz)a.push(col(cons?'Розничная WB+Ozon':'Розничная WB','Розничный оборот из отчёта до скидки площадки; у Ozon — номинальная база',k=>fi(k.rozn)));
+  a.push(col(oz||cons?'Выручка без баллов':'Реализовано','У Ozon исключены баллы за скидки, программы партнёров сохранены',k=>fi(k.vykr)));
+  if(!oz)a.push(
+    col('ВВ без НДС','Прямая колонка отчёта WB: Вознаграждение Вайлдберриз (ВВ), без НДС',k=>fi(k.vv)),
+    col('НДС ВВ','Прямая колонка отчёта WB: НДС с вознаграждения',k=>fi(k.vvNds)),
+    col('ПВЗ','Возмещение за выдачу и возврат на ПВЗ',k=>fi(k.pvz)),
+    col('Эквайр. удержан','Компенсация платёжных услуг, удержанная из выплаты',k=>fi(k.ekvair)),
+    col('Эквайр. счёт','Отдельно выставленный счёт: в текущей прибыли не учтён',k=>fi(k.ekvBill)));
+  if(oz||cons)a.push(
+    col('Ozon номинал','Номинальное вознаграждение Ozon по начислениям',k=>fi(k.komNom)),
+    col('Ozon баллы','Баллы за скидки, вычитаемые из вознаграждения и выручки',k=>fi(k.bonus)),
+    col('Ozon нетто','Номинальное вознаграждение минус баллы',k=>fi(k.komNom-k.bonus)));
+  a.push(col('Ком. нетто','WB: реализовано минус к перечислению; Ozon: номинал минус баллы',k=>fi(k.kom)));
+  if(!oz&&!cons)a.push(col('К перечисл.','Реализовано минус комиссия, по отчёту до прочих удержаний',k=>fi(k.kPerech)),
+    col('Ком% розн.','Эффективная комиссия от розничного оборота до скидки WB',k=>fp1(k.komRoznP)));
+  a.push(col('Ком% выручки','Эффективная комиссия от реализованной выручки, у Ozon без баллов',k=>k.vykr?fp1(k.komP):'—'));
+  return a;
+}
 function renderKomWB(el,y,q,sM){
-  const searchOK=productFilter();
-  const K=meas(y,sM,searchOK);
-  if(!K.rozn){ el.innerHTML=rzStub(); return; }
-  const all=[1,2,3,4,5,6,7,8,9,10,11,12];
-  const komM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).kom);
-  const pctM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).komRoznP);
-  const chart=chartCard(`Комиссия МП и её доля от розничной · ${scopeTtl(y)}`,
-    legItem('var(--red)','Комиссия, ₽',.55)+legLine('Ком% от розничной'),
-    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--red)',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineMax:0.5}));
-  const sub=`структура: вознаграждение ${fp1(K.vvP+K.ekvairP+K.pvzP)} (в т.ч. базовое ${fp1(K.vvP)} · эквайринг ${fp1(K.ekvairP)} · ПВЗ ${fp1(K.pvzP)}) · НДС ${fp1(K.vvNdsP)} — от розничной`
-    +(Math.abs(K.komOther)>1?` · ⚠ не разложено: ${fi(K.komOther)} ₽`:'');
-  tabTables(el,chart,'Комиссия',sub,rzCols(y),y,q,sM);
+  const searchOK=productFilter(),oz=curCo==='OZON',cons=curCo==='CONS',netBase=oz||cons;
+  const K=commissionMeasure(y,sM,searchOK);
+  if(!K.rozn&&!K.vykr&&!K.kom&&!K.bonus){el.innerHTML=rzStub();return;}
+  const base=k=>netBase?k.vykr:k.rozn;
+  const komM=scopeSeries((yy,mm)=>commissionMeasure(yy,mm,searchOK).kom);
+  const pctM=scopeSeries((yy,mm)=>{const k=commissionMeasure(yy,mm,searchOK);return base(k)?k.kom/base(k):NaN;});
+  const label=netBase?'Ком% от выручки без баллов':'Ком% от розничной';
+  const title=oz?'Комиссия Ozon без баллов':cons?'Комиссия WB + Ozon без баллов':'Комиссия МП и её доля от розничной';
+  const chart=chartCard(`${title} · ${scopeTtl(y)}`,
+    legItem('var(--red)','Удержания, ₽',.55)+legItem('var(--green)','Отрицательное нетто, ₽',.68)+legLine(label),
+    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--red)',negativeBarColor:'var(--green)',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1).replace('.',',')+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineSigned:true}));
+  let sub=oz?'':`WB: ВВ без НДС ${fi(K.vv)} ₽ + НДС ${fi(K.vvNds)} ₽ + ПВЗ ${fi(K.pvz)} ₽ + удержанный эквайринг ${fi(K.ekvair)} ₽`;
+  if(oz||cons)sub+=(sub?' · ':'')+`Ozon: номинал ${fi(K.komNom)} ₽ − баллы ${fi(K.bonus)} ₽ = ${fi(K.komNom-K.bonus)} ₽ нетто`;
+  if(!oz&&Math.abs(K.komOther)>1)sub+=` · отличие от разложения: ${fi(K.komOther)} ₽`;
+  tabTables(el,chart,'Комиссия',sub,commissionCols(y),y,q,sM);
 }
 
 function rzStub(){
@@ -129,6 +156,6 @@ function rzStub(){
     Разбор и детализация комиссии строятся из еженедельного финансового отчёта маркетплейса.
     Для Ozon разложение по компонентам комиссии недоступно: в отчёте по начислениям
     вознаграждение приходит одной строкой, без разбивки на вознаграждение / НДС / эквайринг / ПВЗ.
-    Смотрите вкладку P&amp;L и кнопку «без Баллов».</div>`;
+    Для Ozon комиссия без баллов показывается на вкладке «Комиссия».</div>`;
 }
 
