@@ -1,4 +1,4 @@
-:root{--bg:#F0EBE1;--bg2:#E8E1D4;--bg3:#FAF8F4;--card:#FFF;--border:rgba(160,148,128,.25);--border2:rgba(160,148,128,.45);--ink:#1A1610;--ink2:#6B6357;--ink3:#A09688;--green:#2D7A4F;--red:#B84040;--amber:#A06820;--blue:#005BFF;--hl:#FBF3D6;--hl2:#F4E9C4;--py:#7C6F55;--chart-line:#858680;--chart-neutral:#A6A9A5;--chart-profit:var(--green);--chart-buyout:var(--green);--rule:rgba(160,148,128,.15);}
+:root{--bg:#F0EBE1;--bg2:#E8E1D4;--bg3:#FAF8F4;--card:#FFF;--border:rgba(160,148,128,.25);--border2:rgba(160,148,128,.45);--ink:#1A1610;--ink2:#6B6357;--ink3:#A09688;--green:#2D7A4F;--red:#B84040;--amber:#A06820;--blue:#005BFF;--hl:#FBF3D6;--hl2:#F4E9C4;--py:#7C6F55;--chart-line:#858680;--chart-neutral:#A6A9A5;--chart-order:var(--chart-neutral);--chart-profit:var(--green);--chart-revenue:#AED1BB;--chart-buyout:var(--chart-revenue);--chart-ad:#D3A06B;--chart-logistics:#909693;--chart-fixed:#5B3FA0;--chart-commission:var(--red);--chart-credit:#B6C7BB;--chart-expense:#A6A29B;--metric-revenue:#567B65;--metric-order:#696F6C;--metric-ad:#98622C;--metric-logistics:#666C69;--metric-fixed:#655785;--metric-commission:#8D5050;--metric-credit:#65786A;--rule:rgba(160,148,128,.15);}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Comfortaa',sans-serif;background:var(--bg);color:var(--ink);font-size:13px}
 .header{background:var(--bg2);border-bottom:1px solid var(--border2);padding:0 16px;height:56px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:100}
@@ -71,7 +71,7 @@ tbody tr.total td{font-weight:700;background:var(--bg2)!important;border-top:1px
 tbody tr.empty td{color:var(--ink3)}
 .pos{color:var(--green)}.neg{color:var(--red)}
 .bar{position:absolute;top:3px;bottom:3px;right:2px;border-radius:3px;opacity:.14;z-index:0}
-.bar.bl{background:var(--chart-neutral)}.bar.g{background:var(--green)}.bar.r{background:var(--red)}
+.bar.bl{background:var(--chart-revenue);opacity:.34}.bar.g{background:var(--green)}.bar.r{background:var(--red)}
 td span.v{position:relative;z-index:1}
 /* charts (Прибыль) */
 .chartgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:14px;max-width:1040px}
@@ -88,7 +88,7 @@ td span.v{position:relative;z-index:1}
 .momval{font-size:8.5px;color:var(--ink3);font-weight:700;height:11px}
 .mombars{display:flex;gap:3px;align-items:flex-end;height:58px}
 .mombars .mb{width:15px;border-radius:2px 2px 0 0}
-.mombars .cur{background:var(--green)}.mombars .prv{background:#B7D9C4}
+.mombars .cur{background:var(--chart-profit)}.mombars .prv{background:transparent;border:1.5px solid var(--chart-profit)}
 /* svg chart */
 .svgbox{width:100%;min-width:0}
 .plot{display:block;width:100%;height:auto;font-family:inherit;overflow:visible}
@@ -123,9 +123,9 @@ td span.v{position:relative;z-index:1}
 #page-razbor tbody tr.rzbase td{background:rgba(0,91,255,.06);font-weight:700}
 
 .rzsub{padding-left:14px;font-weight:400;color:var(--ink2)}
-.rzsub::before{content:'−  ';color:var(--red);font-weight:700}
+.rzsub::before{content:'−  ';color:var(--ink3);font-weight:700}
 .rzadd{padding-left:14px;font-weight:400;color:var(--ink2)}
-.rzadd::before{content:'+  ';color:var(--green);font-weight:700}
+.rzadd::before{content:'+  ';color:var(--metric-credit);font-weight:700}
 /* мультивыбор месяцев */
 .mchips{display:inline-flex;flex-wrap:wrap;gap:3px}
 .mchip{padding:4px 8px;border:1px solid var(--border2);border-radius:6px;font-size:10px;font-weight:700;cursor:pointer;font-family:inherit;background:var(--bg3);color:var(--ink2)}
@@ -191,8 +191,25 @@ tbody tr.incomplete td{color:var(--ink3);font-style:italic;background:repeating-
 .table-cards .total{background:var(--bg2)}
 .sw td.money-positive{color:var(--green);font-weight:700}
 .sw td.money-negative{color:var(--red);font-weight:700}
-.sw td.order-value,.sw td.revenue-value{color:var(--ink2)}
-.sw td.buyout-value{color:var(--green)}
+/* The plotted pastels are deliberately lighter than their readable text equivalents.
+   Profit alone uses the saturated deep green; numeric ratios stay neutral
+   except actual profit margin. */
+.sw td.order-value,.mv.order-value,.insl .order-value{color:var(--metric-order)}
+.sw td.revenue-value,.sw td.buyout-value,.mv.revenue-value,.mv.buyout-value,.insl .revenue-value{color:var(--metric-revenue)}
+.sw td.ad-value,.mv.ad-value,.insl .ad-value{color:var(--metric-ad)}
+.sw td.logistics-value,.insl .logistics-value{color:var(--metric-logistics)}
+.sw td.fixed-value,.insl .fixed-value{color:var(--metric-fixed)}
+.sw td.commission-value{color:var(--metric-commission)}
+.sw td.credit-value{color:var(--metric-credit)}
+.sw td.profit-value,.insl .profit-value{color:var(--chart-profit);font-weight:700}
+.sw td.loss-value,.insl .loss-value{color:var(--red);font-weight:700}
+.barrow .num.profit-value{color:var(--chart-profit)}
+.barrow .num.loss-value{color:var(--red)}
+/* Past-period text remains quieter without turning another metric into profit. */
+.sw td.py{opacity:1}
+.neutral-delta{color:var(--ink2)}
+.insl .fixed-value{color:var(--metric-fixed)}
+
 .leg i.leg-outline{background:transparent!important;border:1.5px solid var(--green)}
 @media(max-width:600px){
   .header .tabs{gap:1px}

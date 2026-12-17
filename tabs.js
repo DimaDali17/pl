@@ -101,7 +101,7 @@ function chartBL(labels,bars,line,o={}){
     else {minL=low<0?-niceCeil(-low):0;maxL=high>0?niceCeil(high):minL<0?0:.01;}
   }else if(o.lineMax)maxL=Math.min(maxL,o.lineMax);
   const cx=i=>pL+bw*(i+.5),ly=v=>pT+ih*(maxL-Math.min(Math.max(v,minL),maxL))/((maxL-minL)||1);
-  const bc=o.barColor||'var(--chart-neutral)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
+  const bc=o.barColor||'var(--chart-order)',lc=o.lineColor||'var(--chart-line)',lf=o.lineFmt||(v=>Math.round(v)),bf=o.barFmt||kf;
   const lt=o.leftTitle||'',rt=o.rightTitle||'',candidates=[];
   let s=`<svg viewBox="0 0 ${W} ${H}" class="plot" role="img">`;
   for(let g=0;g<=4;g++){
@@ -119,11 +119,11 @@ function chartBL(labels,bars,line,o={}){
     series.forEach((v,i)=>{
       const x=cx(i)+(side===0?0:side*(width+gap)/2),y=Math.min(by(v),zero),h=Math.abs(by(v)-zero);
       s+=`<rect x="${(x-width/2).toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${v<0&&o.negativeBarColor?o.negativeBarColor:color}" opacity="${opacity}"><title>${plotEsc(labels[i]||'')} ${plotEsc(name||'')} ${plotEsc(bf(v)||'0')}</title></rect>`;
-      if(v&&(n<=14||i%6===0||i===last))candidates.push({x,y:v>=0?y-5:y+h+12,text:bf(v),size:10,fill:'var(--ink2)',priority:priority+(i===last?10:0)});
+      if(v&&(n<=14||i%6===0||i===last))candidates.push({x,y:v>=0?y-5:y+h+12,text:bf(v),size:10,fill:color==='var(--chart-buyout)'||color==='var(--chart-revenue)'?'var(--metric-revenue)':color==='var(--chart-order)'?'var(--metric-order)':color==='var(--chart-ad)'?'var(--metric-ad)':color==='var(--chart-logistics)'?'var(--metric-logistics)':'var(--ink2)',priority:priority+(i===last?10:0)});
     });
   }
-  drawBars(bars,bc,bars2?-1:0,30,o.barName,bars2 ? .82 : .68);
-  if(bars2)drawBars(bars2,o.bar2Color||'var(--green)',1,50,o.bar2Name||'Выкуп',1);
+  drawBars(bars,bc,bars2?-1:0,30,o.barName,o.barOpacity??(bars2?1:.68));
+  if(bars2)drawBars(bars2,o.bar2Color||'var(--chart-buyout)',1,50,o.bar2Name||'Выкуп',1);
   const segments=[];let seg=[];line.forEach((v,i)=>{if(validLine(v))seg.push(`${cx(i).toFixed(1)},${ly(v).toFixed(1)}`);else if(seg.length){segments.push(seg);seg=[];}});if(seg.length)segments.push(seg);
   for(const seg of segments)if(seg.length>1)s+=`<polyline points="${seg.join(' ')}" fill="none" stroke="${lc}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
   let lastL=-1;line.forEach((v,i)=>{if(validLine(v))lastL=i;});
@@ -203,8 +203,8 @@ function renderTab(){
   if(curTab==='adv'){
     const rekM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).rek), drrM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).drr);
     const chart=chartCard(`Реклама и ДРР ${scopeTtl(y)}`,
-      legItem('#B69A72','Реклама, ₽',.85)+legLine('ДРР.Or%'),
-      chartBL(scopeAxis(),rekM,drrM,{barColor:'#B69A72',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'ДРР %',lineMax:0.5}));
+      legItem('var(--chart-ad)','Реклама, ₽')+legLine('ДРР.Or%'),
+      chartBL(scopeAxis(),rekM,drrM,{barColor:'var(--chart-ad)',barOpacity:1,lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1)+'%',barFmt:kf,leftTitle:'₽',rightTitle:'ДРР %',lineMax:0.5}));
     const cols=[
       {l:'Выкуп,шт',t:'Выкуплено штук',fn:(m,f)=>fi(meas(y,m,f).vyks)},
       {l:'Выкуп,руб',t:'Выручка (gross) из финотчёта маркетплейса — что заплатил покупатель. У Ozon — Выручка + Баллы за скидки',fn:(m,f)=>fi(meas(y,m,f).vykr)},
@@ -222,8 +222,8 @@ function renderTab(){
   } else if(curTab==='log'){
     const dostM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).dost), cpsM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).logCPS);
     const chart=chartCard(`Доставка и Log.CPS ${scopeTtl(y)}`,
-      legItem('#8296A0','Доставка, ₽',.85)+legLine('Log.CPS (на выкуп)'),
-      chartBL(scopeAxis(),dostM,cpsM,{barColor:'#8296A0',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'₽',rightTitle:'₽/выкуп'}));
+      legItem('var(--chart-logistics)','Доставка, ₽')+legLine('Log.CPS (на выкуп)'),
+      chartBL(scopeAxis(),dostM,cpsM,{barColor:'var(--chart-logistics)',barOpacity:1,lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'₽',rightTitle:'₽/выкуп'}));
     const cols=base.concat([
       {l:'Доставка',t:'Логистика маркетплейса из финотчёта (доставка, приёмка, возмещение издержек)',fn:(m,f)=>fi(meas(y,m,f).dost)},
       {l:'Хранение',t:'Хранение. У WB — из финотчёта; за 2021–2024 добирается из листа «Лог+Хран». У Ozon отдельной статьи нет — входит в Доставку',fn:(m,f)=>fi(meas(y,m,f).hran)},
@@ -237,8 +237,8 @@ function renderTab(){
     const hasPost=M.postR.length>0;
     const postSum=(mArr)=>{const ms=new Set(mArr);return M.postR.filter(r=>r.y===y&&ms.has(r.m)).reduce((s,r)=>s+r.summa,0);};
     const postM=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).postAkr);
-    const chart=chartCard(`Пост.Р(+акр) ${scopeTtl(y)}`,legItem('#5B3FA0','Пост.Р(+акр), ₽',.6),
-      chartBL(scopeAxis(),postM,postM.map(_=>NaN),{barColor:'#5B3FA0',barFmt:kf,leftTitle:'₽'}));
+    const chart=chartCard(`Пост.Р(+акр) ${scopeTtl(y)}`,legItem('var(--chart-fixed)','Пост.Р(+акр), ₽',.68),
+      chartBL(scopeAxis(),postM,postM.map(_=>NaN),{barColor:'var(--chart-fixed)',barFmt:kf,leftTitle:'₽'}));
     const cols=base.concat([
       {l:'Постоянные',t:'Постоянные расходы (лист расход, «Пост расходы») с откатом на пр. месяц если 0',fn:(m,f)=>fi(meas(y,m,f).postAkr-meas(y,m,f).acr)},
       {l:'Акруалс',t:'Акруалс (отдельный лист Acruals)',fn:(m,f)=>fi(meas(y,m,f).acr)},
@@ -250,8 +250,8 @@ function renderTab(){
     const bars=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).zaks);
     const line=scopeSeries((yy,mm)=>meas(yy,mm,searchOK).srchek);
     const chart=chartCard(`Заказ,шт и Ср.Чек ${scopeTtl(y)}`,
-      legItem('var(--chart-neutral)','Заказ,шт')+legLine('Ср.Чек Заказа'),
-      chartBL(scopeAxis(),bars,line,{barColor:'var(--chart-neutral)',lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
+      legItem('var(--chart-order)','Заказ,шт')+legLine('Ср.Чек Заказа'),
+      chartBL(scopeAxis(),bars,line,{barColor:'var(--chart-order)',barOpacity:1,lineColor:'var(--chart-line)',lineFmt:v=>Math.round(v),barFmt:kf,leftTitle:'шт',rightTitle:'₽'}));
     const cols=[
       {l:'Заказ,шт',t:'Заказано штук',fn:(m,f)=>fi(meas(y,m,f).zaks)},
       {l:'Выкуп,шт',t:'Выкуплено штук',fn:(m,f)=>fi(meas(y,m,f).vyks)},
@@ -312,10 +312,10 @@ function renderProfit(el,y,q){
   const ytd=all.filter(m=>m<=curMonth);
   const byYear=M.years.slice().sort((a,b)=>a-b).map(yy=>({y:yy,v:meas(yy,all,searchOK).pribFact}));
   const maxY=Math.max(1,...byYear.map(x=>Math.abs(x.v)));
-  const yearBars=byYear.map(x=>`<div class="barrow"><div class="lbl">${x.y}</div><div class="track"><div class="fill ${x.v<0?'neg':''}" style="width:${Math.abs(x.v)/maxY*100}%"></div></div><div class="num">${fi(x.v)}</div></div>`).join('');
+  const yearBars=byYear.map(x=>`<div class="barrow"><div class="lbl">${x.y}</div><div class="track"><div class="fill ${x.v<0?'neg':''}" style="width:${Math.abs(x.v)/maxY*100}%"></div></div><div class="num ${x.v<0?'loss-value':'profit-value'}">${fi(x.v)}</div></div>`).join('');
   const byYtd=M.years.slice().sort((a,b)=>a-b).map(yy=>({y:yy,v:meas(yy,ytd,searchOK).pribFact}));
   const maxYt=Math.max(1,...byYtd.map(x=>Math.abs(x.v)));
-  const ytdBars=byYtd.map(x=>`<div class="barrow"><div class="lbl">${x.y} (янв–${MONTHS[curMonth-1].slice(0,3).toLowerCase()})</div><div class="track"><div class="fill ${x.v<0?'neg':''}" style="width:${Math.abs(x.v)/maxYt*100}%"></div></div><div class="num">${fi(x.v)}</div></div>`).join('');
+  const ytdBars=byYtd.map(x=>`<div class="barrow"><div class="lbl">${x.y} (янв–${MONTHS[curMonth-1].slice(0,3).toLowerCase()})</div><div class="track"><div class="fill ${x.v<0?'neg':''}" style="width:${Math.abs(x.v)/maxYt*100}%"></div></div><div class="num ${x.v<0?'loss-value':'profit-value'}">${fi(x.v)}</div></div>`).join('');
   const cur=all.map(m=>meas(y,[m],searchOK).pribFact), prv=all.map(m=>meas(y-1,[m],searchOK).pribFact);
   const mom=chartGrouped(mns3,cur,prv,v=>v?(v/1e6).toFixed(1).replace('.',','):'','млн ₽',null,false,{firstProfit:true,secondProfit:true,outlineSecond:true,firstName:String(y),secondName:String(y-1)});
   /* ── Динамика выручки и прибыли по ВСЕМ месяцам (масштаб переключается,
@@ -368,7 +368,7 @@ function renderProfit(el,y,q){
     ${section(`Помесячно · ${y} vs ${y-1}`,'Δ год — изменение чистой прибыли к прошлому году',tMonth)}`;
 }
 /* сгруппированные столбцы: две серии рядом в слоте, с нулевой осью и подписями */
-/* Series have semantic colors: neutral revenue/orders, green profit/buyouts.
+/* Series have semantic colors: gray orders, pale green revenue/buyouts, deep green profit.
    The prior-year profit uses an outline of the SAME green, not another hue. */
 function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false,opts={}){
   const W=labels.length>20?1120:800,H=250,pL=52,pR=14,pT=26,pB=32,iw=W-pL-pR,ih=H-pT-pB,n=labels.length,bw=iw/Math.max(1,n);
@@ -390,7 +390,7 @@ function chartGrouped(labels,s1,s2,fmt,axisTitle,notes,single=false,opts={}){
     for(const q of series){
       const val=q.v||0,h=hOf(val),x=q.side===0?cx-bwid/2:q.side<0?cx-bwid-gap/2:cx+gap/2,yy=val>=0?zy-h:zy,col=val<0&&q.profit?'var(--red)':q.color;
       s+=`<rect x="${x.toFixed(1)}" y="${yy.toFixed(1)}" width="${bwid.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${q.outline?'none':col}"${q.outline?` stroke="${col}" stroke-width="1.3"`:''}><title>${plotEsc(L||'')} ${plotEsc(q.name)} ${plotEsc(fmt(val)||'0')}${single&&notes?.[i]?' ('+plotEsc(notes[i])+')':''}</title></rect>`;
-      if(val&&show(i))candidates.push({x:x+bwid/2,y:val>=0?yy-4:zy+h+11,text:fmt(val),note:single&&notes?.[i]||'',priority:q.priority+(i===lastI?10:0),fill:val<0&&q.profit?'var(--red)':q.profit?'var(--green)':'var(--ink2)',size:10});
+      if(val&&show(i))candidates.push({x:x+bwid/2,y:val>=0?yy-4:zy+h+11,text:fmt(val),note:single&&notes?.[i]||'',priority:q.priority+(i===lastI?10:0),fill:val<0&&q.profit?'var(--red)':q.profit?'var(--green)':q.color==='var(--chart-revenue)'||q.color==='var(--chart-buyout)'?'var(--metric-revenue)':q.color==='var(--chart-order)'?'var(--metric-order)':'var(--ink2)',size:10});
     }
     if(L)s+=`<text x="${cx.toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="10" fill="var(--ink3)">${plotEsc(L)}</text>`;
   });
@@ -421,8 +421,8 @@ function renderUnit(el,y,q,sM){
   const rev=scopeSeries((yy,mm)=>pu(meas(yy,mm,searchOK),'vykr'));
   const prf=scopeSeries((yy,mm)=>pu(meas(yy,mm,searchOK),'pribFact'));
   const chart=chartCard(`Юнит-экономика · ${scopeTtl(y)}`,
-    legItem('var(--chart-neutral)','Выручка ₽/шт')+legItem('var(--green)','Пр.Факт ₽/шт'),
-    chartGrouped(scopeAxis(),rev,prf,v=>v?Math.round(v):'','₽/шт',null,false,{first:'var(--chart-neutral)',second:'var(--green)',secondProfit:true,firstName:'Выручка',secondName:'Прибыль'}));
+    legItem('var(--chart-revenue)','Выручка ₽/шт')+legItem('var(--green)','Пр.Факт ₽/шт'),
+    chartGrouped(scopeAxis(),rev,prf,v=>v?Math.round(v):'','₽/шт',null,false,{first:'var(--chart-revenue)',second:'var(--green)',secondProfit:true,firstName:'Выручка',secondName:'Прибыль'}));
   const sub=K.vyks
     ?`выкуплено ${fi(K.vyks)} шт · выручка ${fi(pu(K,'vykr'))} ₽/шт · переменные ${fi(pu(K,'perem'))} ₽/шт · `
       +`логистика ${fi(pu(K,'dost'))} ₽/шт · прибыль ${fi(pu(K,'pribFact'))} ₽/шт · проценты — как в P&L`
@@ -548,11 +548,11 @@ function renderRevenue(el,y,q,sM){
   const mlnF=v=>v?(v/1e6).toFixed(1).replace('.',','):'';
 
   const chartRub=chartCard(`Заказы и выкупы, ₽ · ${scopeTtl(y)}`,
-    legItem('var(--chart-neutral)','Заказ, млн ₽')+legItem('var(--green)','Выкуп, млн ₽'),
-    chartGrouped(scopeAxis(),zakR,vykR,mlnF,'млн ₽',null,false,{first:'var(--chart-neutral)',second:'var(--green)',firstName:'Заказ',secondName:'Выкуп'}));
+    legItem('var(--chart-order)','Заказ, млн ₽')+legItem('var(--chart-buyout)','Выкуп, млн ₽'),
+    chartGrouped(scopeAxis(),zakR,vykR,mlnF,'млн ₽',null,false,{first:'var(--chart-order)',second:'var(--chart-buyout)',firstName:'Заказ',secondName:'Выкуп'}));
   const chartSht=chartCard(`Заказы и выкупы, шт + выкупаемость · ${scopeTtl(y)}`,
-    legItem('var(--chart-neutral)','Заказ, шт')+legItem('var(--green)','Выкуп, шт')+legLine('Выкуп %'),
-    chartBL(scopeAxis(),zakS,vkpS,{bars2:vykS,barColor:'var(--chart-neutral)',bar2Color:'var(--green)',barName:'Заказ',bar2Name:'Выкуп',lineColor:'var(--chart-line)',
+    legItem('var(--chart-order)','Заказ, шт')+legItem('var(--chart-buyout)','Выкуп, шт')+legLine('Выкуп %'),
+    chartBL(scopeAxis(),zakS,vkpS,{bars2:vykS,barColor:'var(--chart-order)',bar2Color:'var(--chart-buyout)',barOpacity:1,barName:'Заказ',bar2Name:'Выкуп',lineColor:'var(--chart-line)',
       lineFmt:v=>(v*100).toFixed(0)+'%',barFmt:kf,leftTitle:'шт',rightTitle:'Выкуп %',lineMax:1}));
 
   const revSub=(()=>{

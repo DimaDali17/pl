@@ -30,27 +30,37 @@ function rzSteps(k){
 }
 
 /* ── горизонтальный waterfall ── */
+function waterfallColor(step){
+  if(step.l==='Розничная цена')return 'var(--chart-order)';
+  if(step.l==='Реализовано (выручка)')return 'var(--chart-revenue)';
+  if(step.t==='res')return step.v<0?'var(--red)':'var(--chart-profit)';
+  if(step.l==='Реклама')return 'var(--chart-ad)';
+  if(step.l==='Логистика'||step.l==='Хранение')return 'var(--chart-logistics)';
+  if(step.l==='Пост.Р + акруалс')return 'var(--chart-fixed)';
+  if(step.l==='Комиссия МП')return step.v>0?'var(--chart-credit)':'var(--chart-commission)';
+  if(step.l==='Компенсации МП')return step.v>=0?'var(--chart-credit)':'var(--chart-expense)';
+  return 'var(--chart-expense)';
+}
 function chartWaterfall(k){
   const st=rzSteps(k);
   const W=920,BH=24,GAP=7,PADL=185,PADR=130,H=st.length*(BH+GAP)+10;
   const base=Math.max(k.rozn,1), sc=(W-PADL-PADR)/base;
   let run=0,y=6,s=`<svg viewBox="0 0 ${W} ${H}" class="plot waterfall" role="img">`;
   st.forEach(step=>{
-    let x0,w,col;
+    let x0,w;const col=waterfallColor(step);
     if(step.t==='sub'||step.t==='add'){
       const from=run; run+=step.v;              /* sub: v<0 (расход) · add: v>0 (доход) */
       x0=PADL+run*sc; w=(from-run)*sc;
-      col=(step.v>=0)?'var(--green)':'var(--red)';
     } else {
       run=step.v; x0=PADL; w=step.v*sc;
-      col=step.l==='Розничная цена'||step.l==='Реализовано (выручка)'?'var(--chart-neutral)':step.v<0?'var(--red)':'var(--green)';
     }
     if(w<0){x0+=w;w=-w;}
     w=Math.max(w,1.5);
     const pct=k.rozn?Math.abs(step.v)/k.rozn*100:0;
+    const textCol=col==='var(--chart-profit)'||col==='var(--red)'?col:col==='var(--chart-revenue)'||col==='var(--chart-credit)'?'var(--metric-revenue)':col==='var(--chart-ad)'?'var(--metric-ad)':col==='var(--chart-logistics)'?'var(--metric-logistics)':col==='var(--chart-fixed)'?'var(--metric-fixed)':'var(--ink2)';
     s+=`<text x="${PADL-8}" y="${y+16}" text-anchor="end" font-size="10.5" font-weight="700" fill="var(--ink2)">${step.l}</text>`
-     + `<rect x="${x0.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${BH}" rx="3" fill="${col}" opacity="${step.t==='sub'?0.55:step.t==='res'&&step.l!=='Реализовано (выручка)'?1:0.75}"/>`
-     + `<text x="${W-70}" y="${y+16}" text-anchor="end" font-size="10" font-weight="700" fill="var(--ink2)">${fi(step.v)}</text>`
+     + `<rect x="${x0.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${BH}" rx="3" fill="${col}" opacity="${(step.l==='Пост.Р + акруалс'||step.l==='Комиссия МП')?.68:1}"/>`
+     + `<text x="${W-70}" y="${y+16}" text-anchor="end" font-size="10" font-weight="700" fill="${textCol}">${fi(step.v)}</text>`
      + `<text x="${W-4}" y="${y+16}" text-anchor="end" font-size="9.5" fill="var(--ink3)">${pct.toFixed(1).replace('.',',')}%</text>`;
     y+=BH+GAP;
   });
@@ -81,7 +91,7 @@ function renderRazbor(el,y,q,sM){
   if(!K.rozn){ el.innerHTML=rzStub(); return; }
   const per=sM.length<12?' · '+MONTHS[sM[0]-1]:'';
   const chart=chartCard(`Waterfall · ${y}${per}`,
-    legItem('var(--chart-neutral)','Розничная цена / выручка')+legItem('var(--red)','Расходы / скидка',.55)+legItem('var(--green)','Прибыль'),
+    legItem('var(--chart-order)','Розничная цена')+legItem('var(--chart-revenue)','Выручка')+legItem('var(--chart-commission)','Комиссия',.68)+legItem('var(--chart-ad)','Реклама')+legItem('var(--chart-logistics)','Логистика')+legItem('var(--chart-fixed)','Пост.Р',.68)+legItem('var(--chart-expense)','Прочее / скидка')+legItem('var(--chart-credit)','Компенсации')+legItem('var(--chart-profit)','Прибыль'),
     chartWaterfall(K));
   el.innerHTML=section(`Разбор по месяцам · ${y}`,
       `розничная → скидка МП → выручка → комиссия → логистика → налог → прибыль · комиссия ${fp1(K.komRoznP)} от розничной, ${fp1(K.komP)} от реализованной`,
@@ -143,8 +153,8 @@ function renderKomWB(el,y,q,sM){
   const label=netBase?'Ком% от выручки без баллов':'Ком% от розничной';
   const title=oz?'Комиссия Ozon без баллов':cons?'Комиссия WB + Ozon без баллов':'Комиссия МП и её доля от розничной';
   const chart=chartCard(`${title} · ${scopeTtl(y)}`,
-    legItem('var(--red)','Удержания, ₽',.55)+legItem('var(--green)','Отрицательное нетто, ₽',.68)+legLine(label),
-    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--red)',negativeBarColor:'var(--green)',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1).replace('.',',')+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineSigned:true}));
+    legItem('var(--chart-commission)','Удержания, ₽',.68)+legItem('var(--chart-credit)','Отрицательное нетто, ₽',.68)+legLine(label),
+    chartBL(scopeAxis(),komM,pctM,{barColor:'var(--chart-commission)',negativeBarColor:'var(--chart-credit)',lineColor:'var(--chart-line)',lineFmt:v=>(v*100).toFixed(1).replace('.',',')+'%',barFmt:kf,leftTitle:'₽',rightTitle:'Ком %',lineSigned:true}));
   let sub=oz?'':`WB: ВВ без НДС ${fi(K.vv)} ₽ + НДС ${fi(K.vvNds)} ₽ + ПВЗ ${fi(K.pvz)} ₽ + удержанный эквайринг ${fi(K.ekvair)} ₽`;
   if(oz||cons)sub+=(sub?' · ':'')+`Ozon: номинал ${fi(K.komNom)} ₽ − баллы ${fi(K.bonus)} ₽ = ${fi(K.komNom-K.bonus)} ₽ нетто`;
   if(!oz&&Math.abs(K.komOther)>1)sub+=` · отличие от разложения: ${fi(K.komOther)} ₽`;

@@ -215,10 +215,10 @@ function render(){
   const yoy2= prvYTD? (curYTD-prvYTD)/Math.abs(prvYTD):null;
   const perLabel = `к ${y-1} (янв–${MONTHS[lastFull-1].slice(0,3).toLowerCase()})`;
   const kpi=[
-    {l:'Выручка (Выкуп,руб)',v:fi(tot.v.vykr),c:'neutral'},
+    {l:'Выручка (Выкуп,руб)',v:fi(tot.v.vykr),c:'revenue-value'},
     {l:'Прибыль.Факт (асс.)',v:fi(tot.v.pribFact),c:tot.v.pribFact>=0?'g':'r',d:yoy2!=null?`<span class="${yoy2>=0?'du':'dd'}">${yoy2>=0?'▲':'▼'} ${fp1(Math.abs(yoy2))}</span> ${perLabel}`:''},
     {l:'Рентабельность (асс.)',v:fp(tot.v.pribFactP),c:tot.v.pribFactP>=0?'g':'r'},
-    {l:'Выкуп %',v:fp(tot.v.vkp),c:'g'}
+    {l:'Выкуп %',v:fp(tot.v.vkp),c:'neutral'}
   ];
   document.getElementById('kpi').innerHTML=kpi.map(k=>`<div class="mc"><div class="ml">${k.l}</div><div class="mv ${k.c||''}">${k.v}</div>${k.d?`<div class="md">${k.d}</div>`:''}</div>`).join('');
   document.getElementById('matrixTtl').textContent = grpMode==='ym'?'P&L за всё время (по месяцам)':grpMode==='month'?'P&L по месяцам':grpMode==='predmet'?'P&L по предметам':'P&L по артикулам';
@@ -243,22 +243,42 @@ function fitScale(natW,avail,min=FIT_MIN){
   const s=avail/natW;
   return s>=1?{scale:1,mode:'none'}:s>=min?{scale:s,mode:'fit'}:{scale:1,mode:'cards'};
 }
+/* One metric classifier for every table. It also handles unit, PY and
+   the waterfall's row-based measures. Ratios other than margin stay neutral. */
+function metricRole(label){
+  const t=String(label||'').trim().replace(/[▲▼]\s*$/,'').replace(/\s*[ᴾ][ʸ]\s*$/,'').trim();
+  if(/^(?:Пр\s*\.?\s*(?:Факт|Опер)|Прибыль|Чистая прибыль|Ф%|Оп%|Рентабельность|YTD)/i.test(t))return 'profit';
+  if(/%|выкупаемость/i.test(t))return '';
+  if(/^Заказ|^Ср\.Чек (?:Заказа|PY)|^Розничн/i.test(t))return 'order';
+  if(/^(?:Выкуп|Выручка|Реализовано|Возврат выручки|Цена \(Выкуп\)|Ср\.Чек$|К перечисл)/i.test(t))return 'revenue';
+  if(/^(?:Реклама|Рекл\.МП|Блогеры|Удерж\.МП|Adv\.)/i.test(t))return 'ad';
+  if(/^(?:Д[о]?ставка|Логистика|Хранен|Log\.|Stock\.)/i.test(t))return 'logistics';
+  if(/^(?:Пост|Акруалс|Fix\.)/i.test(t))return 'fixed';
+  if(/^(?:Компенсац|Компенс|Партнёры)/i.test(t))return 'credit';
+  if(/^(?:Ком(?:иссия|\.|$)|ВВ без НДС|НДС ВВ|Эквайр|ПВЗ|Вознаграждение|Ozon номинал|Ozon нетто)/i.test(t))return 'commission';
+  return '';
+}
+function metricClass(role,n){
+  if(!role||n===null||!Number.isFinite(n))return '';
+  if(role==='profit')return n<0?'loss-value':'profit-value';
+  if(role==='commission')return n<0?'credit-value':'commission-value';
+  return role+'-value';
+}
+const METRIC_CLASSES=['money-positive','money-negative','order-value','revenue-value','buyout-value','ad-value','logistics-value','fixed-value','commission-value','credit-value','profit-value','loss-value'];
 function labelTableCells(tb){
   const head=tb.tHead?.rows[0];if(!head)return;
   const labels=[...head.cells].map(th=>th.textContent.replace(/[▲▼]\s*$/,'').trim());
-  const profitName=/^(?:Пр\s*\.?\s*(?:Факт|Опер)|Прибыль|Чистая прибыль|Ф%|Оп%|YTD)/i;
+  const byRow=labels[0]==='Показатель';
+  const ozLines=labels[2]==='Куда учтено';
   for(const body of tb.tBodies)for(const row of body.rows){
-    const rowProfit=profitName.test(row.cells[0]?.textContent.trim()||'');
+    const rowRole=byRow?metricRole(row.cells[0]?.textContent):'';
     [...row.cells].forEach((td,i)=>{
       if(!i)return;
       const title=labels[i]||'';td.dataset.label=title;
-      td.classList.remove('money-positive','money-negative','order-value','revenue-value','buyout-value');
-      if(rowProfit||profitName.test(title)){
-        const n=sortVal(td);
-        if(n!==null)td.classList.add(n<0?'money-negative':'money-positive');
-      }else if(/^Заказ/i.test(title))td.classList.add('order-value');
-      else if(/^Выручка/i.test(title)||(/^Выкуп.*руб/i.test(title)&&curTab!=='rev'))td.classList.add('revenue-value');
-      else if(/^Выкуп/i.test(title)&&!/[%]|шт.*руб/i.test(title))td.classList.add('buyout-value');
+      td.classList.remove(...METRIC_CLASSES);
+      const rawOzon=ozLines&&title==='Сумма, ₽';
+      const role=rawOzon?metricRole(row.cells[2]?.textContent):byRow&&title.includes('%')?'':rowRole||metricRole(title);
+      const n=sortVal(td);const signed=role==='commission'&&n!==null?(rawOzon?Math.abs(n):byRow?-n:n):n;const cls=metricClass(role,signed);if(cls)td.classList.add(cls);
     });
   }
 }
@@ -359,7 +379,7 @@ function renderOzLines(){
     h+=`<tr><td>${a.grp||'—'}</td><td title="${a.typ}">${a.typ||'—'}</td>`
       +`<td${bcls(a.buck)}>${a.buck||'—'}</td>`
       +`<td>${fi(a.n)}</td><td>${a.qty?fi(a.qty):'—'}</td>`
-      +`<td class="${a.sum<0?'neg':'pos'}">${fi(a.sum)}</td>`
+      +`<td class="${metricClass(metricRole(a.buck),metricRole(a.buck)==='commission'?Math.abs(a.sum):a.sum)}">${fi(a.sum)}</td>`
       +`<td class="hl">${tot?((Math.abs(a.sum)/Math.abs(tot))*100).toFixed(1).replace('.',',')+'%':'—'}</td></tr>`;
   });
   h+=`<tr class="total"><td>Всего</td><td></td><td></td><td>${fi(list.reduce((s,a)=>s+a.n,0))}</td><td></td>`
