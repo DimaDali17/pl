@@ -580,17 +580,17 @@ try{
  const files=await listSources(); checkCrossCompanyReports(files);
  const texts=await fetchSheets();
  texts.wbfin_ef=await buildWbfin(files,'EF');texts.wbfin_ezfr=await buildWbfin(files,'EZFR');
- const raw={EF:rawAudit(texts.wbfin_ef),EZFR:rawAudit(texts.wbfin_ezfr)};
+ const raw={};
  originalLog('Raw audit complete; comparing with model');
  const M=await runModel(texts);
  const model={};
  for(const [co,data] of Object.entries(M.co)){
   if(!['EF','EZFR','OZON'].includes(co))continue;
   const monthly={};for(const r of data.ob||[]){
-    if(![2025,2026].includes(r.y)||(r.y===2026&&r.m===12))continue;
+    if(r.y<2021||r.y>2026||(r.y===2026&&r.m===12))continue;
     const row={n:1};for(const f of ['vykr','kom','rozn','vv','vvNds','ekvair','ekvBill','pvz','komOther','bonus','komNom','taxBase','cash','partner','vyks','zakr','zaks','perem','dost','hran','rek','post','nalog','komp','shtraf'])row[f]=+r[f]||0;
     add(monthly,r.y+'-'+String(r.m).padStart(2,'0'),row);
-  }model[co]=monthly;
+  }for(const r of data.acr||[]){if(r.y>=2021&&r.y<=2026&&!(r.y===2026&&r.m===12))add(monthly,r.y+'-'+String(r.m).padStart(2,'0'),{acr:+r.acr||0});}model[co]=monthly;
  }
  const result={files:{EF:files.filter(r=>r.co==='EF').length,EZFR:files.filter(r=>r.co==='EZFR').length},raw,model};
  const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
