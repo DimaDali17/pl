@@ -1,0 +1,29 @@
+name: Commission reconciliation (read only)
+on:
+  push:
+    branches: ['audit/commission-20261217']
+    paths: ['commission-audit.mjs']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: commission-readonly-${{ github.run_id }}
+          restore-keys: wbfin-csv-
+      - run: npm install --no-save xlsx googleapis
+      - name: Reconcile raw report rows and model
+        env:
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          SHEET_CSV_URLS: ${{ secrets.SHEET_CSV_URLS }}
+          NODE_OPTIONS: --max-old-space-size=7168 --expose-gc
+        run: node commission-audit.mjs
