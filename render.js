@@ -163,8 +163,9 @@ function render(){
       rows=dims.map(D=>({label:D,v:meas(y,slicerMonths,r=>predmetOf(r.paG)===D&&searchOK(r)),py:(pyOn&&y)?meas(y-1,slicerMonths,r=>predmetOf(r.paG)===D&&searchOK(r)):null}));
     }
   }
-  /* Итог: незавершённые месяцы (текущий и будущие) в сумму НЕ входят. */
-  const totMonths=slicerMonths.filter(m=>monthCompleted(y,m));
+  /* Итог повторяет выбранные месяцы. Кнопка «завершённые» уже
+     исключает текущий месяц; вручную выбранный неполный месяц учитываем. */
+  const totMonths=slicerMonths;
   const tot=(grpMode==='ym')
     ? {label:'Всего за всё время',v:meas(0,slicerMonths,searchOK),py:null}
     : {label:'Всего',v:meas(y,totMonths,searchOK),py:(pyOn&&y)?meas(y-1,totMonths,searchOK):null};
@@ -198,7 +199,7 @@ function render(){
   const rowHtml=(r,isTot)=>{
     const empty=!isTot&&r.v.vyks===0&&r.v.zaks===0&&r.v.vykr===0;
     const incomplete=!isTot&&grpMode==='month'&&(()=>{const mi=MONTHS.indexOf(r.label)+1;return mi>0&&!monthCompleted(y2,mi);})();
-    let s=`<tr class="${isTot?'total':''} ${empty?'empty':''} ${incomplete?'incomplete':''}"><td title="${r.label}${incomplete?' — месяц не завершён, в итог не входит':''}">${r.label}${incomplete?' <span class=\'inctag\'>идёт</span>':''}</td>`;
+    let s=`<tr class="${isTot?'total':''} ${empty?'empty':''} ${incomplete?'incomplete':''}"><td title="${r.label}${incomplete?' — месяц не завершён, данные включены в итог':''}">${r.label}${incomplete?' <span class=\'inctag\'>идёт</span>':''}</td>`;
     CL.forEach(c=>{ s+=cell(c,r.v,false); if(pyOn)s+=cell(c,r.py,true); });
     return s+'</tr>';
   };
@@ -207,16 +208,21 @@ function render(){
   if(typeof enableSort==='function')enableSort(document.getElementById('matrix').parentNode||document);
   renderOzLines();   /* построчные начисления Ozon под таблицей P&L */
 
-  /* KPI — сравнение YTD (янв → последний полный месяц) */
-  const nowY=new Date().getFullYear(),nowM=new Date().getMonth()+1;
-  const lastFull = (y===nowY)? Math.max(1,nowM-1) : 12;
-  const ytdMonths=[];for(let m=1;m<=lastFull;m++)ytdMonths.push(m);
-  const curYTD=meas(y,ytdMonths,searchOK).pribFact, prvYTD=meas(y-1,ytdMonths,searchOK).pribFact;
-  const yoy2= prvYTD? (curYTD-prvYTD)/Math.abs(prvYTD):null;
-  const perLabel = `к ${y-1} (янв–${MONTHS[lastFull-1].slice(0,3).toLowerCase()})`;
+  /* KPI: сравнение прибыли за тот же набор выбранных месяцев год к году.
+     При неполном текущем месяце база прошлого года — его полный месяц. */
+  const canCompare=!!y&&grpMode!=='ym';
+  const prvPeriod=canCompare?meas(y-1,totMonths,searchOK).pribFact:0;
+  const yoy2=prvPeriod?(tot.v.pribFact-prvPeriod)/Math.abs(prvPeriod):null;
+  const monthShort=m=>MONTHS[m-1].slice(0,3).toLowerCase();
+  const contiguous=totMonths.every((m,i)=>!i||m===totMonths[i-1]+1);
+  const periodLabel=totMonths.length===1?monthShort(totMonths[0])
+    :contiguous&&totMonths.length>1?monthShort(totMonths[0])+'–'+monthShort(totMonths.at(-1)):'выбранные месяцы';
+  const perLabel=`к ${y-1} (${periodLabel})`;
+  const incompleteComparison=canCompare&&totMonths.some(m=>!monthCompleted(y,m))
+    ?'Текущий месяц неполный; сравнение с полным соответствующим месяцем прошлого года.':'';
   const kpi=[
     {l:'Выручка (Выкуп,руб)',v:fi(tot.v.vykr),c:'revenue-value'},
-    {l:'Прибыль.Факт (асс.)',v:fi(tot.v.pribFact),c:tot.v.pribFact>=0?'g':'r',d:yoy2!=null?`<span class="${yoy2>=0?'du':'dd'}">${yoy2>=0?'▲':'▼'} ${fp1(Math.abs(yoy2))}</span> ${perLabel}`:''},
+    {l:'Прибыль.Факт (асс.)',v:fi(tot.v.pribFact),c:tot.v.pribFact>=0?'g':'r',d:yoy2!=null?`<span title="${incompleteComparison}"><span class="${yoy2>=0?'du':'dd'}">${yoy2>=0?'▲':'▼'} ${fp1(Math.abs(yoy2))}</span> ${perLabel}</span>`:''},
     {l:'Рентабельность (асс.)',v:fp(tot.v.pribFactP),c:tot.v.pribFactP>=0?'g':'r'},
     {l:'Выкуп %',v:fp(tot.v.vkp),c:'neutral'}
   ];
