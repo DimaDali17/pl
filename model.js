@@ -1,6 +1,21 @@
 /* ═══════════ ЗАГРУЗКА ═══════════ */
 const SHEETS=['report','rashod','art','log','sht','acr','post','ekon','report2','rashod2','art2','log2','sht2','ekon2','ozon','wbfin_ezfr','wbfin_ef'];
 const REQ=['report','rashod','art','log','sht','acr'];
+
+/* Управленческая оценка начисленного налога по периоду реализации.
+   УСН «Доходы» — 6% (до уменьшений на взносы); АУСН «Доходы» — 8% в январе 2026
+   у EF/Ozon. НДС 5% с февраля 2026 включён в стоимость реализации.
+   Комиссия МП не уменьшает базу. Отдельные компенсации ущерба WB — доход,
+   не оплата реализации: учитываются для УСН/АУСН, но не для НДС.
+   EZFR: УСН 6% без НДС. */
+function calcTaxEF(sales,comp,y,m){
+  if(y===2026&&m===1)return Math.round((sales+comp)*0.08);
+  const vat=(y>2026||(y===2026&&m>=2))?sales*5/105:0;
+  return Math.round((sales-vat+comp)*0.06+vat);
+}
+function calcTaxEZ(sales,comp){
+  return Math.round((sales+comp)*0.06);
+}
 async function fetchCSVdirect(url){ const r=await fetch(url); if(!r.ok)throw new Error('HTTP '+r.status); return await r.text(); }
 
 /* Забирает CSV-тексты всех листов: через воркер (по паролю) либо по прямым ссылкам (локальная отладка) */
@@ -327,10 +342,12 @@ async function buildModel(textsOverride){
     const c_post=col(H,'Артикул поставщика'),c_zakr=col(H,'Сумма заказов минус комиссия WB, руб.','Сумма заказов минус комиссия WB руб'),
       c_zaks=col(H,'Заказано, шт.','Заказано шт'),c_per=col(H,'К перечислению за товар, руб.','К перечислению за товар руб'),
       c_vyks=col(H,'Выкупили, шт.','Выкупили шт'),c_den=col(H,'День','Дата');
-    const TAX=new Date(2026,1,1); const out=[];
+    const out=[];
     rr.forEach(r=>{ const d=pdate(r[c_den]); if(!d)return; const post=(r[c_post]||'').trim();
       const rec=artByPostL.get(lnk(post))||artByPostA.get(nk(post)); const paG=rec?rec.paG:('#'+post);
-      const perech=num(r[c_per]); const nalog=taxFlat!=null?Math.round(perech*taxFlat):Math.round(perech*(d>=TAX?(0.06+5/105):0.06));
+      const perech=num(r[c_per]);
+      /* report содержит только выплату после комиссии — это оценка, не полная база. */
+      const nalog=taxFlat!=null?Math.round(perech*taxFlat):calcTaxEF(perech,0,d.getFullYear(),d.getMonth()+1);
       out.push({date:d,paG,zaks:intn(r[c_zaks]),vyks:intn(r[c_vyks]),zakr:num(r[c_zakr]),vykr:perech,kom:0,nalog}); });
     return out;
   }
@@ -433,16 +450,7 @@ async function buildModel(textsOverride){
     });
   }
 
-  /* Ставки налога:
-     УСН = 6% везде. С 01.02.2026 у EF и Ozon добавляется НДС 5%, ВЫДЕЛЯЕМЫЙ из
-     цены (НДС уже сидит внутри выручки): НДС = база × 5/105, а не база × 5%.
-     УСН при этом берётся с полной выручки (Вариант 2). EZFR — 6% всегда, без НДС.
-     Итог с 01.02.2026 у EF/Ozon: 6% + 5/105 ≈ 10,76% ; до даты и у EZFR: 6%. */
-  const USN=0.06;                                    /* УСН */
-  const VAT_IN=5/105;                                /* выделение НДС 5% из суммы с НДС ≈ 4,762% */
-  const VAT_ON=(y,m)=>(y>2026||(y===2026&&m>=2));    /* НДС действует с 01.02.2026 */
-  const TAX_EF=(y,m)=>USN+(VAT_ON(y,m)?VAT_IN:0);    /* EF:  6% + (с 01.02.2026) НДС 5/105 */
-  const TAX_EZ=()=>USN;                              /* EZFR: 6% всегда, без НДС */
+  /* Расчёт налога — calcTaxEF/calcTaxEZ; база по финотчёту до комиссии. */
 
   const salesEF=parseSales(raw.report,null);
   {const byY={};
@@ -470,7 +478,7 @@ async function buildModel(textsOverride){
      Переменные, реклама, постоянные → из бухгалтерии (лист Расход).
      Заказы → из report (в финотчёте их нет). */
   const efFin=!!(raw.wbfin_ef&&raw.wbfin_ef.length);
-  const obEF=efFin?parseWBFin(raw.wbfin_ef,TAX_EF):buildCo(salesEF,parseLog(raw.log),xEF,shtEF,artDim);
+  const obEF=efFin?parseWBFin(raw.wbfin_ef,calcTaxEF):buildCo(salesEF,parseLog(raw.log),xEF,shtEF,artDim);
 
   if(efFin){
     const puLE=buildPU(xEF,shtEF,lnk,artDim), puAE=buildPU(xEF,shtEF,nk,artDim);
@@ -584,13 +592,13 @@ async function buildModel(textsOverride){
        if(pu===undefined){ const g=glubKey(o.paG); if(g&&puLE._puG[g]!==undefined)pu=puLE._puG[g]; }
        if(pu===undefined){ const a=M.artByPaG[o.paG];
          pu=(a&&fbEF.predAvg[a.predmet])||fbEF.globalAvg; }
-       /* выручка из report — это «К перечислению» (нетто), то есть готовая база налога */
-       const nal=Math.round(o.r*TAX_EF(o.y,o.m));
+       /* Без финотчёта gross неизвестен: налог приблизительный, расчёт от доступной нетто-выручки. */
+       const nal=calcTaxEF(o.r,0,o.y,o.m);
        obEF.push({paG:o.paG,y:o.y,m:o.m,zaks:0,vyks:o.v,zakr:0,vykr:Math.round(o.r),vykrEst:1,
          kom:0,rek:0,post:0,nalog:nal,hran:0,dost:0,perem:Math.round((pu||0)*o.v)}); });
      diag.push({name:'Выкупы: добор из report',status:q?'warn':'ok',rows:n,
        msg:q?`за месяцы без финотчёта добрано ${q.toLocaleString('ru-RU')} шт на ${Math.round(sum).toLocaleString('ru-RU')} ₽`
-             +` · ⚠ выручка НЕТТО (после комиссии), а не gross — эти месяцы неполноценны`
+             +` · ⚠ выручка НЕТТО (после комиссии), а не gross — налог и выручка приблизительные`
            :'финотчёт покрывает все месяцы с выкупами'});}
     /* ── Поартикульная сверка выкупов: финотчёт vs report ──
        Ловит природу устойчивой недостачи ~5%: размазана она по всем артикулам
@@ -690,7 +698,7 @@ async function buildModel(textsOverride){
   acGroup.forEach(r=>obEF.push({paG:r.paG,y:r.date.getFullYear(),m:r.date.getMonth()+1,acr:r.acr,zaks:0,vyks:0,zakr:0,vykr:0,rek:0,post:0,nalog:0,hran:0,dost:0,perem:0}));
 
   const ezFin=!!(raw.wbfin_ezfr&&raw.wbfin_ezfr.length);
-  const obEZ=ezFin?parseWBFin(raw.wbfin_ezfr,TAX_EZ):buildCo(salesEZ,parseLog(raw.log2),xEZ,shtEZ,artDim2.length?artDim2:artDim);
+  const obEZ=ezFin?parseWBFin(raw.wbfin_ezfr,calcTaxEZ):buildCo(salesEZ,parseLog(raw.log2),xEZ,shtEZ,artDim2.length?artDim2:artDim);
 
   /* ── EZFR на финотчёте + своя бухгалтерия: переменные и реклама из rashod2/sht2 ──
      Реклама берётся из БУХГАЛТЕРИИ. «Удержания» WB из финотчёта остаются в поле rekWB —
@@ -788,8 +796,7 @@ async function buildModel(textsOverride){
   /* ── parseWBFin: еженедельный финотчёт WB → схема P&L (вариант Б: gross + комиссия) ── */
   /* Логистика WB = Доставка + ПВЗ + Возмещение издержек + Приёмка                   */
   /* Хранение отдельно                                                               */
-  /* taxFn(y,m) → ставка налога. EZFR: всегда 6% (УСН). EF: 6% до 01.02.2026,
-     далее 6% + выделяемый НДС 5% (×5/105).                                    */
+  /* taxFn(sales,comp,y,m) → налог от реализации до удержания комиссии + компенсации. */
   /* ДВА ФОРМАТА: новый (русские заголовки) и старый бэкап 2021-2024 (английские).
      Значения полей в обоих форматах русские (Продажа/Возврат/Логистика),
      поэтому достаточно алиасов заголовков. Чего в старом формате НЕТ вовсе:
@@ -1144,8 +1151,8 @@ async function buildModel(textsOverride){
       out.push({paG:o.paG,y:o.y,m:o.m,
         zaks:o.zaks,zaksAlt:o.zaksAlt,vyks:o.vyks,zakr,vykr,
         kom,komp,rek:0,post:0,
-        /* налог с того, что реально пришло: К перечислению + компенсации */
-        nalog:Math.round((net+komp)*(taxFn?taxFn(o.y,o.m):0.06)),
+        /* Налог до удержания комиссии и затрат МП; ущерб — отдельный доход. */
+        nalog:(taxFn||calcTaxEZ)(vykr,komp,o.y,o.m),
         hran:0,dost:Math.round(o.dost),perem:0,
         /* ── детализация для «Разбор» / «Комиссия ВБ» ── */
         ekvBill,                          /* эквайринг отдельным счётом (НЕ удержан из выплаты) */
@@ -1351,8 +1358,8 @@ async function buildModel(textsOverride){
                     Как и у WB в 2022–2023, комиссия может уйти в минус — это норма.
        НАЛОГ      = с базы «Выручка + Возврат выручки + Программы партнёров».
                     Баллы за скидки в базу НЕ входят (в отличие от Выкуп,руб).
-                    УСН 6%; с 01.02.2026 добавляется НДС 5%, ВЫДЕЛЯЕМЫЙ из цены
-                    (× 5/105, а не × 5%). Итого ≈ 10,76% с 01.02.2026, 6% до. */
+                    УСН 6% от базы без НДС; январь 2026 — АУСН 8%; с 01.02.2026 НДС 5/105
+                    от реализации с НДС, УСН 6% от остатка. Итого 11/105 ≈ 10,48%. */
     const vals=Object.values(map);
     const T={sales:0,bonus:0,ret:0,partner:0,kom:0,komReal:0,vykr:0,tax:0}; const TY={};
     const out=vals.map(o=>{
@@ -1390,7 +1397,7 @@ async function buildModel(textsOverride){
             taxBase,
             rek:Math.round(-o.rek),
             post:0,
-            nalog:Math.round(taxBase*((o.y>2026||(o.y===2026&&o.m>=2))?(0.06+5/105):0.06)),
+            nalog:calcTaxEF(taxBase,0,o.y,o.m),
             hran:0,
             dost:Math.round(-o.log),
             perem:Math.round(rsFor(o)*o.salesQty)
@@ -1434,6 +1441,8 @@ async function buildModel(textsOverride){
     CONS:{ob:obEF.concat(obEZ).concat(obOZ), acr:acForCo(acGroup), postR:postEF, sizeAgg:(obEF.sizeAgg||{})},
   };
   applyCompany();
+  diag.push({name:'Налог: методика',status:'ok',rows:0,
+    msg:'Оценка по реализации до комиссии; EF/Ozon: УСН 6%, январь 2026 АУСН 8%, с февраля НДС 5/105 + УСН 6% от суммы без НДС; EZFR 6% без НДС. Ozon без баллов. Не КУДиР; взносы и кассовые даты не учтены.'});
   diag.push({name:'Компании',status:'ok',rows:0,msg:`EF: ${obEF.length} строк · EZFR: ${obEZ.length} · Ozon: ${obOZ.length}`});
   const totPerem=(M.obshiy||[]).reduce((s,r)=>s+r.perem,0);
   diag.push({name:'Общий (тек. компания)',status:'ok',rows:(M.obshiy||[]).length,msg:`Σ Переменные = ${Math.round(totPerem).toLocaleString('ru-RU')} · годы: ${M.years.join(', ')}`});

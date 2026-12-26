@@ -1,6 +1,9 @@
 name: Build model.json
 
 on:
+  push:                    # temporary one-time rebuild after tax correction
+    branches: [main]
+    paths: ['model.js']
   workflow_dispatch:          # кнопка «Run workflow»
   schedule:
     - cron: '0 5 * * 1'       # каждый понедельник, 05:00 UTC
