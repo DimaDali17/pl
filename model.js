@@ -109,7 +109,7 @@ async function buildModel(textsOverride){
   const artDim=[]; const artByPostL=new Map(), artByPostA=new Map(); const artByPredArt=new Map();
   let predEmpty=0;
   artPos.rows.forEach(r=>{
-    let predmet=r.predmet; const post=r.post,glub=r.glub,pnew=r.pnew;
+    let predmet=r.predmet; const post=r.post,glub=r.glub||post,pnew=r.pnew;
     const scep=r.scep;
     let predSrc=predmet?'колонка Предмет':'';
     /* если «Предмет» пуст — восстановим из «Сцепка» (Сцепка = Предмет+Артикул поставщика) */
@@ -158,7 +158,7 @@ async function buildModel(textsOverride){
     const a2=raw.art2._headers||[];
     const p_pred=col(a2,'Предмет'),p_post=col(a2,'Артикул поставщика'),p_glub=col(a2,'Артикул.Глубина','Артикул Глубина'),p_new=col(a2,'Предмет_Новый','Предмет;Новый');
     raw.art2.forEach(r=>{
-      const predmet=(r[p_pred]||'').trim(),post=(r[p_post]||'').trim(),glub=(r[p_glub]||'').trim(),pnew=p_new?(r[p_new]||'').trim():'';
+      const predmet=(r[p_pred]||'').trim(),post=(r[p_post]||'').trim(),glub=(r[p_glub]||'').trim()||post,pnew=p_new?(r[p_new]||'').trim():'';
       const paG=predmet+glub,paP=predmet+post; if(paP===''||paP===';')return;
       artDim2.push({predmet,post,glub,pnew:pnew||predmet,paG,paP});
     });
@@ -1239,9 +1239,15 @@ async function buildModel(textsOverride){
           e_art=col(eH,'Артикул поставщика','Артикул'),
           e_rs=col(eH,'Расход-ШТ','Расход-Шт','Расход ШТ');
 
-    const ekonRS={};
+    const ekonRS=Object.create(null);
+    const byArticle=new Map();
     if(e_rs)(raw.ekon||[]).forEach(r=>{
         const rs=num(r[e_rs]);
+        const article=lnk(r[e_art]);
+        if(article && rs>0){
+            if(!byArticle.has(article))byArticle.set(article,rs);
+            else if(byArticle.get(article)!==rs)byArticle.set(article,null);
+        }
         [e_code&&r[e_code],e_pa&&r[e_pa],e_art&&r[e_art]].forEach(k=>{
             if(k){const kk=lnk(k);if(kk&&ekonRS[kk]===undefined)ekonRS[kk]=rs;}
         });
@@ -1285,14 +1291,14 @@ async function buildModel(textsOverride){
         const s=num(r[c_sum]);
 
         const base=art.split('_')[0]||art;
-        const rec=artByPostL.get(lnk(base))||artByPostA.get(nk(base));
-        const paG=rec?rec.paG:base;
+        const rec=artByPostL.get(lnk(art))||artByPostL.get(lnk(base))||artByPostA.get(nk(base));
+        const paG=rec?rec.paG:art;
         const paP=rec?rec.paP:'';
-        const key=d.getFullYear()+'-'+(d.getMonth()+1)+'|'+paG;
+        const key=d.getFullYear()+'-'+(d.getMonth()+1)+'|'+paG+'|'+art;
 
         const o=map[key]||(map[key]={
             y:d.getFullYear(),m:d.getMonth()+1,
-            paG,paP,base,code:cleanCode(art),
+            paG,paP,base,art,code:cleanCode(art),
             orderQty:0,salesQty:0,
             salesRub:0,bonusRub:0,returnRub:0,partnerRub:0,
             kom:0,log:0,rek:0,komp:0
@@ -1332,16 +1338,16 @@ async function buildModel(textsOverride){
     M.ozLines=Object.values(ozL).sort((a,b)=>Math.abs(b.sum)-Math.abs(a.sum));
 
     const rsFor=o=>{
-        let v=ekonRS[lnk(o.code)];
-        if(v!==undefined)return v;
-        if(o.paP){
-            v=ekonRS[lnk(o.paP)];
-            if(v!==undefined)return v;
-            v=ekonRS[lnk(o.paG)];
-            if(v!==undefined)return v;
+        for(const key of [o.art,o.base]){
+            const rate=byArticle.get(lnk(key));
+            if(rate>0)return rate;
         }
-        v=ekonRS[lnk(o.base)];
-        return v||0;
+        for(const key of [o.art,o.base,o.paP,o.paG,o.code]){
+            if(!key)continue;
+            const rate=ekonRS[lnk(key)];
+            if(rate>0)return rate;
+        }
+        return 0;
     };
 
     /* ══ Ozon: сопоставимость с WB (вариант Б: gross + реальная комиссия) ══
