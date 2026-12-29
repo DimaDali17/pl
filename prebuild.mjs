@@ -354,6 +354,12 @@ function checkCrossCompanyReports(files) {
 }
 
 /* ═══════════ КЭШ ПО ФАЙЛАМ (без склейки всего финотчёта в RAM) ═══════════ */
+import { openCache } from './drive-cache.mjs';
+
+function reportCacheKey(f) {
+  return `${CACHE_VER}_${f.id}_${String(f.modifiedTime).replace(/[^0-9a-zA-Z]/g, '')}.csv`;
+}
+
 async function buildWbfin(files, co) {
   const mine = files.filter(f => f.co === co).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   if (!mine.length) { warn(`${co}: файлов нет`); return ''; }
@@ -380,7 +386,7 @@ async function buildWbfin(files, co) {
   }
 
   for (const f of mine) {
-    const key = `${CACHE_VER}_${f.id}_${String(f.modifiedTime).replace(/[^0-9a-zA-Z]/g, '')}.csv`;
+    const key = reportCacheKey(f);
     const cp = path.join(CACHE_DIR, key);
     let csv;
     if (fs.existsSync(cp)) { csv = fs.readFileSync(cp, 'utf8'); hit++; }
@@ -568,6 +574,19 @@ log(`источников на Диске: ${files.length}`);
 if (!files.length) await diagnoseDrive();
 checkCrossCompanyReports(files);
 
+let saveCache;
+if (process.env.GDRIVE_SA_JSON && process.env.GITHUB_ACTIONS === 'true') {
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const entries = new Map();
+  for (const f of files) {
+    if (f.co === 'EF' && process.env.WBFIN_EF === '0') continue;
+    const key = reportCacheKey(f);
+    if (!/^[a-zA-Z0-9_-]+\.csv$/.test(key)) die('Invalid report ID');
+    entries.set(key, path.join(CACHE_DIR, key));
+  }
+  saveCache = await openCache(entries);
+}
+
 texts.wbfin_ezfr = await buildWbfin(files, 'EZFR');
 /* EF на финотчёте WB. Отключается через WBFIN_EF=0 — откатывает EF на report+log. */
 if (process.env.WBFIN_EF !== '0') texts.wbfin_ef = await buildWbfin(files, 'EF');
@@ -634,6 +653,7 @@ if (WORKER_URL && WRITE_TOKEN) {
   const r = await fetch(u, { method: 'PUT', headers: { 'X-Write-Token': WRITE_TOKEN, 'Content-Type': 'application/json' }, body: payload });
   if (!r.ok) die('Ошибка записи модели: HTTP '+r.status);
   log('Модель записана');
+  await saveCache?.();
 } else {
   die('WORKER_URL или WRITE_TOKEN не заданы — модель некуда заливать. Проверьте, что build.yml их пробрасывает и переменные добавлены в GitHub.');
 }

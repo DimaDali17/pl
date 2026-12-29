@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-model
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
