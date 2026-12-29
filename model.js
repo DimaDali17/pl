@@ -87,29 +87,36 @@ async function buildModel(textsOverride){
      предметов). Объектное представление схлопывает одноимённые колонки, и предмет
      мог браться из служебной — отсюда «Проценты», «Вешалки-плечики», «Капоры»
      в качестве предметов. Берём ПЕРВОЕ вхождение каждой колонки по индексу. */
-  const artPos=(function(){
-    const rows=parseCSV(texts.art||'');
+  function readArticleRows(csv){
+    const rows=parseCSV(csv||'');
     if(!rows.length)return{rows:[],idx:{},H:[]};
     const H=rows[0].map(x=>String(x==null?'':x).trim());
     const find=(...res)=>{ for(const re of res){ for(let i=0;i<H.length;i++){ if(re.test(H[i]))return i; } } return -1; };
     const idx={
       pred:find(/^Предмет$/i),
-      post:find(/^Артикул\s*поставщика$/i,/Артикул\s*поставщика/i),
-      glub:find(/^Артикул[.\s]*Глубина$/i,/Артикул[.\s]*Глубина/i),
-      pnew:find(/^Предмет[_;]\s*Новый$/i),
+      post:find(/^Артикул\s*поставщика$/i,/^Артикул\s*продавца$/i,/^Артикул$/i),
+      glub:find(/^Артикул[. _;\s-]*Глубина$/i),
+      pnew:find(/^Предмет[._;\s-]+Новый$/i),
       scep:find(/^Сцепка$/i,/^Сцепка/i)
     };
     const g=(r,i)=>i>=0?String(r[i]==null?'':r[i]).trim():'';
     return {H,idx,rows:rows.slice(1).map(r=>({
       predmet:g(r,idx.pred),post:g(r,idx.post),glub:g(r,idx.glub),
       pnew:g(r,idx.pnew),scep:g(r,idx.scep)}))};
-  })();
+  }
+  const artPos=readArticleRows(texts.art);
+  const trueDepth=(depth,post,pred,pnew)=>{
+    const d=lnk(depth);
+    // A blank or a subject used as a depth is not an article. Preserve actual supplier SKU.
+    return d&&d!==lnk(pred)&&d!==lnk(pnew)?depth:post;
+  };
   const c_pred=artPos.H[artPos.idx.pred]||'Предмет',c_post=artPos.H[artPos.idx.post]||'—',
         c_glub=artPos.H[artPos.idx.glub]||'—',c_scep=artPos.H[artPos.idx.scep]||'—';
   const artDim=[]; const artByPostL=new Map(), artByPostA=new Map(); const artByPredArt=new Map();
   let predEmpty=0;
   artPos.rows.forEach(r=>{
-    let predmet=r.predmet; const post=r.post,glub=r.glub||post,pnew=r.pnew;
+    let predmet=r.predmet; const post=r.post,pnew=r.pnew;
+    let glub=trueDepth(r.glub,post,predmet,pnew);
     const scep=r.scep;
     let predSrc=predmet?'колонка Предмет':'';
     /* если «Предмет» пуст — восстановим из «Сцепка» (Сцепка = Предмет+Артикул поставщика) */
@@ -119,6 +126,8 @@ async function buildModel(textsOverride){
       predmet=scep.slice(0,cut).trim(); predSrc='Сцепка';
     }
     if(!predmet&&scep&&glub&&nk(scep).endsWith(nk(glub))){ predmet=scep.slice(0,scep.length-glub.length).trim(); predSrc='Сцепка'; }
+    glub=trueDepth(glub,post,predmet,pnew);
+    if(!post&&!glub)return; // вспомогательная строка предмета не является товаром
     if(!predmet)predEmpty++;
     const paG=predmet+glub, paP=predmet+post; if(paP===''||paP===';')return;
     const rec={predmet,post,glub,pnew:pnew||predmet,paG,paP,scep,predSrc}; artDim.push(rec);
@@ -127,7 +136,7 @@ async function buildModel(textsOverride){
   });
   M.artByPaG={}; artDim.forEach(a=>{ M.artByPaG[a.paP]=a; M.artByPaG[a.paG]=a; });
   const smp0=artDim[0]||{};
-  diag.push({name:'Артикул (справочник)',status:predEmpty>artDim.length*0.5?'err':'ok',rows:artDim.length,
+  diag.push({name:'Артикул (справочник)',status:!artDim.some(a=>a.post&&lnk(a.post)!==lnk(a.predmet))||predEmpty>artDim.length*0.5?'err':'ok',rows:artDim.length,
     msg:`Предмет-колонка: ${c_pred||'—'} · пустых предметов: ${predEmpty} · пример: «${smp0.predmet||''}» + «${smp0.glub||''}» → ключ «${smp0.paG||''}»`});
 
   /* Диагностика справочника: заголовки с индексами, дубли имён и «залипшие» значения
@@ -155,12 +164,11 @@ async function buildModel(textsOverride){
      Ключи EF и EZFR не перетираем: при совпадении paG приоритет у EF. */
   const artDim2=[];
   if(raw.art2&&raw.art2.length){
-    const a2=raw.art2._headers||[];
-    const p_pred=col(a2,'Предмет'),p_post=col(a2,'Артикул поставщика'),p_glub=col(a2,'Артикул.Глубина','Артикул Глубина'),p_new=col(a2,'Предмет_Новый','Предмет;Новый');
-    raw.art2.forEach(r=>{
-      const predmet=(r[p_pred]||'').trim(),post=(r[p_post]||'').trim(),glub=(r[p_glub]||'').trim()||post,pnew=p_new?(r[p_new]||'').trim():'';
-      const paG=predmet+glub,paP=predmet+post; if(paP===''||paP===';')return;
-      artDim2.push({predmet,post,glub,pnew:pnew||predmet,paG,paP});
+    readArticleRows(texts.art2).rows.forEach(r=>{
+      const {predmet,post,pnew}=r,glub=trueDepth(r.glub,post,predmet,pnew);
+      if(!post&&!glub)return;
+      const paG=predmet+glub,paP=predmet+post;
+      artDim2.push({predmet,post,glub,pnew:pnew||predmet,paG,paP,scep:r.scep});
     });
     artDim2.forEach(a=>{ if(M.artByPaG[a.paP]===undefined)M.artByPaG[a.paP]=a; if(M.artByPaG[a.paG]===undefined)M.artByPaG[a.paG]=a; });
     artDim2.forEach(a=>{ if(a.post){ if(!artByPostL.has(lnk(a.post)))artByPostL.set(lnk(a.post),a); if(!artByPostA.has(nk(a.post)))artByPostA.set(nk(a.post),a); } });
@@ -1233,32 +1241,93 @@ async function buildModel(textsOverride){
           c_sum=col(H,'Сумма итого, руб.','Сумма итого руб','Сумма итого');
     if(!c_sum||!c_date)return[];
 
-    const eH=(raw.ekon&&raw.ekon._headers)||[];
-    const e_code=col(eH,'Код латиница','Код  латиница','Латиница'),
-          e_pa=col(eH,'Предмет;Артикул поставщика','Предмет;Артикул.Глубина','Сцепка'),
-          e_art=col(eH,'Артикул поставщика','Артикул'),
-          e_rs=col(eH,'Расход-ШТ','Расход-Шт','Расход ШТ');
-
-    const ekonRS=Object.create(null);
-    const byArticle=new Map();
-    if(e_rs)(raw.ekon||[]).forEach(r=>{
-        const rs=num(r[e_rs]);
-        const article=lnk(r[e_art]);
-        if(article && rs>0){
-            if(!byArticle.has(article))byArticle.set(article,rs);
-            else if(byArticle.get(article)!==rs)byArticle.set(article,null);
-        }
-        [e_code&&r[e_code],e_pa&&r[e_pa],e_art&&r[e_art]].forEach(k=>{
-            if(k){const kk=lnk(k);if(kk&&ekonRS[kk]===undefined)ekonRS[kk]=rs;}
-        });
-    });
-
-    const cleanCode=art=>{
-        let a=String(art||'').replace('_XL','_1XL');
-        let b=a.split('_')[0];
-        let c=b.split('0')[0];
-        return c.replace(/TermSocks\.Al-ESS\.(black|blue|grey|pink|purp)\./i,'TermSocks.Al-ESS.');
+    // Ozon uses the IP1/EF product-cost sources. Index by SKU, depth and code
+    // separately, without taking the first arbitrary row when costs conflict.
+    const eRows=parseCSV(texts.ekon||'');
+    const eH=(eRows[0]||[]).map(h=>nk(h));
+    const eCol=(...names)=>{for(const n of names){const i=eH.indexOf(nk(n));if(i>=0)return i;}return -1;};
+    const e_code=eCol('Код латиница','Код  латиница','Латиница'),
+          e_pa=eCol('Предмет;Артикул поставщика','Предмет;Артикул.Глубина','Сцепка'),
+          e_art=eCol('Артикул поставщика','Артикул продавца','Артикул'),
+          e_rs=eCol('Расход-ШТ','Расход-Шт','Расход ШТ');
+    const index=()=>new Map();
+    const rates={article:index(),pa:index(),code:index()};
+    const put=(m,k,v)=>{
+      k=lnk(k); if(!k||!(v>0))return;
+      if(!m.has(k))m.set(k,v);
+      else if(m.get(k)!==v)m.set(k,null);
     };
+    const vAt=(r,i)=>i<0?'':r[i];
+    if(e_rs>=0)for(const r of eRows.slice(1)){
+      const rs=num(vAt(r,e_rs));
+      put(rates.article,vAt(r,e_art),rs);
+      put(rates.pa,vAt(r,e_pa),rs);
+      put(rates.code,vAt(r,e_code),rs);
+    }
+    const lookup=(m,keys)=>{
+      for(const k of keys){if(!k)continue;const v=m.get(lnk(k));if(v>0)return v;}
+      return 0;
+    };
+
+    // Prefer the full seller SKU. Remove a size suffix only after an exact
+    // lookup fails; the old first-underscore convention is a secondary alias.
+    const artAliases=art=>{
+      const a=String(art||'').trim(), out=[a];
+      const size=a.replace(/_(?:\d{1,2}XL|X{1,5}L|X{1,3}S|S|M|L|\d{2}(?:[-–_]\d{2})?)$/i,'');
+      if(size!==a)out.push(size);
+      return out.filter(Boolean);
+    };
+    const skuIndex=new Map(), depthIndex=new Map(), skuNormIndex=new Map(), depthNormIndex=new Map();
+    const putRec=(m,k,a,norm=lnk)=>{
+      k=norm(k); if(!k)return;
+      if(!m.has(k))m.set(k,a);
+      else if(m.get(k)?.paG!==a.paG)m.set(k,null);
+    };
+    for(const a of artDim){
+      if(a.post&&lnk(a.post)!==lnk(a.predmet)){putRec(skuIndex,a.post,a);putRec(skuNormIndex,a.post,a,nk);}
+      if(a.glub&&lnk(a.glub)!==lnk(a.predmet)){putRec(depthIndex,a.glub,a);putRec(depthNormIndex,a.glub,a,nk);}
+    }
+    const ozRec=aliases=>{
+      for(const k of aliases){const a=skuIndex.get(lnk(k))||depthIndex.get(lnk(k))||skuNormIndex.get(nk(k))||depthNormIndex.get(nk(k));if(a)return a;}
+      return null;
+    };
+    // Same actual cost calculation as EF is a second source, not an arbitrary
+    // zero when the economics sheet doesn't contain the SKU.
+    const puO=buildPU(xEF,shtEF,lnk,artDim), puOA=buildPU(xEF,shtEF,nk,artDim);
+    const measuredCost=(a,matchPost=true)=>{
+      if(!a)return 0;
+      for(const k of matchPost?[a.paP,a.paG]:[a.paG]){
+        const v=puO[lnk(k)]||puOA[nk(k)]; if(v>0)return v;
+      }
+      const g=glubKey(a.paG);
+      return g&&puO._puG[g]>0?puO._puG[g]:0;
+    };
+    const exactCost=(aliases,a)=>{
+      let v=lookup(rates.article,aliases);
+      if(v)return {v,source:'Экон: артикул'};
+      const matchPost=a&&aliases.some(k=>nk(k)===nk(a.post));
+      if(a){
+        v=lookup(rates.article,matchPost?[a.post,a.glub]:[a.glub])||lookup(rates.pa,matchPost?[a.paP,a.paG]:[a.paG]);
+        if(v)return {v,source:'Экон: глубина/сцепка'};
+      }
+      v=lookup(rates.code,aliases);
+      if(v)return {v,source:'Экон: код'};
+      v=measuredCost(a,matchPost);
+      return v?{v,source:'Расход / ШТ поставлено'}:null;
+    };
+    const byPred=new Map(), allCost=[], seenCost=new Set();
+    for(const a of artDim){
+      if(!a.post||lnk(a.post)===lnk(a.predmet)||seenCost.has(a.paG))continue;
+      const rate=exactCost([a.post],a);
+      if(!rate)continue;
+      seenCost.add(a.paG); allCost.push(rate.v);
+      const pr=a.pnew||a.predmet;
+      if(!byPred.has(pr))byPred.set(pr,[]);
+      byPred.get(pr).push(rate.v);
+    }
+    const avg=xs=>xs?.length?xs.reduce((s,v)=>s+v,0)/xs.length:0;
+    const globalCost=avg(allCost);
+    const costStats=new Map();
 
     /* Классификация по ТИПУ начисления (как в PBI), не по группе */
     const OZ_LOG_TYPES=new Set(["Логистика","Обеспечение материалами для упаковки товара",
@@ -1290,15 +1359,14 @@ async function buildModel(textsOverride){
         const qty=Math.abs(num(r[c_qty]));
         const s=num(r[c_sum]);
 
-        const base=art.split('_')[0]||art;
-        const rec=artByPostL.get(lnk(art))||artByPostL.get(lnk(base))||artByPostA.get(nk(base));
+        const aliases=artAliases(art);
+        const rec=ozRec(aliases);
         const paG=rec?rec.paG:art;
-        const paP=rec?rec.paP:'';
-        const key=d.getFullYear()+'-'+(d.getMonth()+1)+'|'+paG+'|'+art;
+        const key=JSON.stringify([d.getFullYear(),d.getMonth()+1,paG,art]);
 
         const o=map[key]||(map[key]={
             y:d.getFullYear(),m:d.getMonth()+1,
-            paG,paP,base,art,code:cleanCode(art),
+            paG,art,aliases,rec,
             orderQty:0,salesQty:0,
             salesRub:0,bonusRub:0,returnRub:0,partnerRub:0,
             kom:0,log:0,rek:0,komp:0
@@ -1338,16 +1406,18 @@ async function buildModel(textsOverride){
     M.ozLines=Object.values(ozL).sort((a,b)=>Math.abs(b.sum)-Math.abs(a.sum));
 
     const rsFor=o=>{
-        for(const key of [o.art,o.base]){
-            const rate=byArticle.get(lnk(key));
-            if(rate>0)return rate;
-        }
-        for(const key of [o.art,o.base,o.paP,o.paG,o.code]){
-            if(!key)continue;
-            const rate=ekonRS[lnk(key)];
-            if(rate>0)return rate;
-        }
-        return 0;
+      const exact=exactCost(o.aliases,o.rec); if(exact)return exact;
+      // The historical shortened code is not a SKU: it can merge different
+      // variants. Use a unique rate only after all reliable SKU/depth matches.
+      const oldCode=(o.aliases.at(-1)||'').split('_')[0].split('0')[0]
+        .replace(/TermSocks\.Al-ESS\.(black|blue|grey|pink|purp)\./i,'TermSocks.Al-ESS.');
+      const old=oldCode.length>3?lookup(rates.code,[oldCode]):0;
+      if(old>0)return {v:old,source:'Оценка: сокращённый код',est:true};
+      const pr=o.rec&&(o.rec.pnew||o.rec.predmet);
+      const predRate=avg(byPred.get(pr));
+      if(predRate>0)return {v:predRate,source:'Оценка: средняя по предмету',est:true};
+      if(globalCost>0)return {v:globalCost,source:'Оценка: средняя EF',est:true};
+      return {v:0,source:'Нет себестоимости',missing:true};
     };
 
     /* ══ Ozon: сопоставимость с WB (вариант Б: gross + реальная комиссия) ══
@@ -1388,6 +1458,13 @@ async function buildModel(textsOverride){
         T.sales+=o.salesRub; T.bonus+=o.bonusRub; T.ret+=o.returnRub; T.partner+=o.partnerRub;
         T.kom+=komNom; T.komReal+=komNom-comp; T.vykr+=vykr; T.tax+=taxBase;
         const b=TY[o.y]||(TY[o.y]={s:0,b:0,k:0,v:0}); b.s+=o.salesRub; b.b+=o.bonusRub; b.k+=komNom; b.v+=vykr;
+         const rate=o.salesQty?rsFor(o):{v:0,source:''};
+         const perem=Math.round(rate.v*o.salesQty);
+         if(o.salesQty){
+           const key=JSON.stringify([o.y,rate.source]);
+           const c=costStats.get(key)||{y:o.y,source:rate.source,qty:0,perem:0};
+           c.qty+=o.salesQty;c.perem+=perem;costStats.set(key,c);
+         }
         return{
             paG:o.paG,y:o.y,m:o.m,
             zaks:o.orderQty,
@@ -1406,9 +1483,20 @@ async function buildModel(textsOverride){
             nalog:calcTaxEF(taxBase,0,o.y,o.m),
             hran:0,
             dost:Math.round(-o.log),
-            perem:Math.round(rsFor(o)*o.salesQty)
+             perem,
+             peremEst:rate.est?1:0,
+             peremMissing:rate.missing?1:0
         };
     });
+    const costSummary=[...costStats.values()].sort((a,b)=>a.y-b.y||a.source.localeCompare(b.source));
+    const missing=out.reduce((n,r)=>n+(r.peremMissing?r.vyks:0),0);
+    const estimated=out.reduce((n,r)=>n+(r.peremEst?r.vyks:0),0);
+    const unmatched=vals.filter(o=>o.salesQty&&!o.rec);
+    diag.push({name:'Ozon: себестоимость по артикулам',status:missing?'err':(estimated?'warn':'ok'),rows:out.length,
+      msg:`Строки расчёта до объединения: ${out.length}; оценка для ${estimated} шт.; без ставки: ${missing} шт. `
+        +costSummary.map(x=>`${x.y} · ${x.source}: ${x.qty} шт. / ${x.perem.toLocaleString('ru-RU')} ₽`).join(' | ')});
+    diag.push({name:'Ozon: сопоставление артикулов',status:unmatched.length?'warn':'ok',rows:unmatched.length,
+      msg:unmatched.length?'Нет артикула в справочнике EF: '+[...new Set(unmatched.map(x=>x.art||'(пусто)'))].slice(0,30).join(' · '):'Все проданные артикулы найдены'});
     const r0=n=>Math.round(n).toLocaleString('ru-RU');
     diag.push({name:'Ozon: разбор выручки',status:'ok',rows:out.length,
       msg:`Выручка ${r0(T.sales)} · Баллы ${r0(T.bonus)} · Возврат ${r0(T.ret)} · Партнёры ${r0(T.partner)}`

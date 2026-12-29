@@ -33,7 +33,7 @@ function breakdownTable(cols,y,q,dim,months){
   let dims=Object.keys(acc).sort((a,b)=>acc[b]-acc[a]); let rows;
   const mArr=[...mset];
   if(dim==='artikul'){ const big=dims.filter(d=>ord[d]>=100),small=dims.filter(d=>ord[d]<100);
-    rows=big.map(D=>({label:D,filt:r=>r.paG===D&&searchOK(r)}));
+    rows=big.map(D=>({label:articleOf(D),filt:r=>r.paG===D&&searchOK(r)}));
     if(small.length){const sset=new Set(small);rows.push({label:`Прочее (${small.length} арт. <100)`,filt:r=>sset.has(r.paG)&&searchOK(r)});}
   } else { rows=dims.map(D=>({label:D,filt:r=>predmetOf(r.paG)===D&&searchOK(r)})); }
   cols=cols.filter(c=>!c.noBreak);
@@ -635,7 +635,7 @@ function revBreakdownSized(cols,y,q,months){
     const id='sz'+(uid++);
     const caret=canExpand?`<span class="szcar" onclick="toggleSize('${id}',this)" style="cursor:pointer;user-select:none;color:var(--ink3)">▸ </span>`:'';
     /* data-grp: своя группа; строки размеров носят data-parent=id и держатся под артикулом */
-    h+=`<tr data-grp="${id}"><td title="${D}">${caret}${D}</td>`+cols.map(c=>`<td>${c.fn(mArr,r=>r.paG===D&&searchOK(r))}</td>`).join('')+'</tr>';
+    h+=`<tr data-grp="${id}"><td title="${articleOf(D)}">${caret}${articleOf(D)}</td>`+cols.map(c=>`<td>${c.fn(mArr,r=>r.paG===D&&searchOK(r))}</td>`).join('')+'</tr>';
     if(canExpand){
       szRows.forEach(sr=>{
         const cell=lbl=>{ if(lbl==='Выкуп,шт')return fi(sr.vyks);

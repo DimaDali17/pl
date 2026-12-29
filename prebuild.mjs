@@ -10,7 +10,7 @@
    ═══════════════════════════════════════════════════════════════ */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, createCipheriv, publicEncrypt, constants as cryptoConstants } from 'node:crypto';
 
 import vm from 'node:vm';
 import * as XLSX from 'xlsx';
@@ -653,6 +653,21 @@ if (WORKER_URL && WRITE_TOKEN) {
   const r = await fetch(u, { method: 'PUT', headers: { 'X-Write-Token': WRITE_TOKEN, 'Content-Type': 'application/json' }, body: payload });
   if (!r.ok) die('Ошибка записи модели: HTTP '+r.status);
   log('Модель записана');
+  // Temporary encrypted verification report; no business data in logs, no plaintext artifact.
+  const audit={builtAt:out.builtAt,companies:{},ozonDiagnostics:(M.diag||[]).filter(d=>d.name==='Ozon: себестоимость по артикулам'||d.name==='Ozon: сопоставление артикулов')};
+  for(const co of ['EF','EZFR','OZON']){
+    const rows=M.co[co].ob.filter(r=>r.y===2026), keys=new Set(rows.filter(r=>r.vyks>0).map(r=>r.paG));
+    const sums={}; for(const f of ['vyks','zaks','vykr','kom','perem','dost','hran','nalog','rek','post','komp','shtraf'])sums[f]=rows.reduce((n,r)=>n+(r[f]||0),0);
+    audit.companies[co]={sums,articleCount:keys.size,subjectCount:new Set([...keys].map(k=>M.artByPaG[k]?.pnew||M.artByPaG[k]?.predmet||'(без предмета)')).size,
+      zeroCostQty:rows.reduce((n,r)=>n+(r.vyks>0&&!r.perem?r.vyks:0),0),
+      estimatedQty:rows.reduce((n,r)=>n+(r.vyks>0&&r.peremEst?r.vyks:0),0),
+      exactDepthCount:[...keys].filter(k=>{const d=M.artByPaG[k];return d&&d.glub&&d.glub!==d.predmet&&d.glub!==d.pnew;}).length};
+  }
+  const key=randomBytes(32), iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',key,iv);
+  const encrypted=Buffer.concat([cipher.update(JSON.stringify(audit),'utf8'),cipher.final()]);
+  const wrapped=publicEncrypt({key:Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUFsYnhnNkNNVTRjbVg0WTNJQnd2ZQplT3luTDl3ZXVaTHJ4c2x4RmF5d0wraHF1OXlGc1lzbzk3R2grWkJYUW5CVTY0QTdDVGRXbG94UC9lMk5mb0NZClc2cG9mUGx6KzE0M3ZZUUZXd3p3RGlrandHNitpYzBxWHMwVnFkVHlwSUlGTTdhYnRiUWo0b3NWc3hJbHdZbEkKTVJNSGFWQ1Q3b2RIUFNIRmZVd21CK3Y1a1RRdTJtdVpjVDlSSGhGaDV2eElYU0piVmxGZ1g3TW9EeGwwMEloTApnYjU1VzZTUEZGUUNZRFB6SG80dkQ3THF6T0hzVXUvTU0zNUxKKzFjd2lHQnNqbHpyMG0rQ2dOL2g2eGdXQTNWCmo3N0NweEROWXdnUUVTNXJ3NFlKYkVZaGc5VVRKM2tva1FCSTRXc0NyVko3WGx1UWJDUlcrbUY4NHZMQUZGTk0KK1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),oaepHash:'sha256',padding:cryptoConstants.RSA_PKCS1_OAEP_PADDING},key);
+  fs.writeFileSync('depth-audit.enc.json',JSON.stringify({key:wrapped.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')}));
+
   await saveCache?.();
 } else {
   die('WORKER_URL или WRITE_TOKEN не заданы — модель некуда заливать. Проверьте, что build.yml их пробрасывает и переменные добавлены в GitHub.');

@@ -158,7 +158,7 @@ function render(){
       /* Показываем ВСЕ артикулы. Схлопывание «<100 заказов → Прочее» убрано:
          оно прятало и мелочь, и артикулы с битым ключом, из-за чего проблемы
          в данных было не видно. */
-      rows=dims.map(D=>({label:D,v:meas(y,slicerMonths,r=>r.paG===D&&searchOK(r)),py:(pyOn&&y)?meas(y-1,slicerMonths,r=>r.paG===D&&searchOK(r)):null}));
+      rows=dims.map(D=>({label:articleOf(D),v:meas(y,slicerMonths,r=>r.paG===D&&searchOK(r)),py:(pyOn&&y)?meas(y-1,slicerMonths,r=>r.paG===D&&searchOK(r)):null}));
     } else {
       rows=dims.map(D=>({label:D,v:meas(y,slicerMonths,r=>predmetOf(r.paG)===D&&searchOK(r)),py:(pyOn&&y)?meas(y-1,slicerMonths,r=>predmetOf(r.paG)===D&&searchOK(r)):null}));
     }
@@ -233,7 +233,9 @@ function render(){
       ?' · только '+[...selMonths].sort((a,b)=>a-b).map(m=>MONTHS[m-1].slice(0,3)).join(','):'')):'';
   const ordLbl=(typeof byOrder!=='undefined'&&byOrder&&curCo!=='OZON')?' · по дате заказа':'';
   const ozLbl=curCo==='CONS'?' · Ozon без баллов':((curCo==='OZON')&&typeof noBonus!=='undefined'&&noBonus)?' · выручка без баллов':'';
-  document.getElementById('matrixSub').textContent=(ymLbl||(y?`год ${y}${msLbl}`:`за всё время${msLbl}`))+(q?' · '+q:'')+ordLbl+ozLbl;
+  const estimatedQty=M.obshiy.reduce((n,r)=>n+(r.peremEst&&(!y||grpMode==='ym'||r.y===y)&&totMonths.includes(r.m)&&searchOK(r)?r.vyks:0),0);
+  const costLbl=estimatedQty?' · себестоимость оценочная у '+fi(estimatedQty)+' шт.':'';
+  document.getElementById('matrixSub').textContent=(ymLbl||(y?`год ${y}${msLbl}`:`за всё время${msLbl}`))+(q?' · '+q:'')+ordLbl+ozLbl+costLbl;
   updateFilterInfo();
 
   scheduleFit();                       /* вписать таблицу в ширину экрана */
