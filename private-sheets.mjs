@@ -13,9 +13,11 @@ const books = [
 const sources = {
   report:[0,1646776592], report2:[0,2136621481],
   rashod:[1,103296320], rashod2:[2,103296320], ekon:[1,1189729527],
-  art:[3,612792464], art2:[4,612792464],
+  // Accounting depth mapping and commercial nomenclature are different sheets.
+  art:[1,1840530356], art2:[2,1840530356],
+  nomen:[3,612792464], nomen2:[4,612792464],
   log:[1,432952907], sht:[1,1547817269], sht2:[2,1547817269],
-  acr:[5,313238221], ozon:[6,1390059923]
+  acr:[5,1878612282], ozon:[6,1390059923]
 };
 const labels=['Report','ИП1','ИП2','номенклатура EF','номенклатура EZFR','Акруалс / OZ (1)','Акруалс / OZ (2)'];
 export async function privateSheets(google,sa,format){
@@ -51,6 +53,12 @@ export async function privateSheets(google,sa,format){
     const {data}=await sheets.spreadsheets.values.get({spreadsheetId:found.get(index),range,valueRenderOption:'FORMATTED_VALUE'});
     const rows=data.values;
     if(!rows || rows.length<2)throw Error('Пустая вкладка '+name);
+    // Never silently accept a catalogue or a pivot table instead of accounting input.
+    const header=new Set(rows[0].map(h=>String(h??'').trim().toLowerCase().replace(/[^а-яёa-z0-9]/g,'')));
+    const requireHeaders=(...keys)=>{if(keys.some(k=>!header.has(k)))throw Error('Нет вкладки '+name+': неверные колонки');};
+    if(name==='art'||name==='art2')requireHeaders('предмет','артикулпоставщика','артикулглубина','сцепка');
+    if(name==='nomen'||name==='nomen2')requireHeaders('артикулпоставщика','кратко');
+    if(name==='acr')requireHeaders('дата','предметартикулглубина','акруалс');
     const width=rows.reduce((n,r)=>Math.max(n,r.length),0);
     texts[name]=format(rows.map(r=>Array.from({length:width},(_,i)=>r[i]??'')));
     console.log('OK '+name);

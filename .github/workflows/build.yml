@@ -41,3 +41,11 @@ jobs:
           WRITE_TOKEN:      ${{ secrets.WRITE_TOKEN }}   # токен записи модели в KV
           NODE_OPTIONS: --max-old-space-size=7168   # финотчёт EF >1,4 млн строк (~283 МБ) не влезал в 6 ГБ → OOM. Раннер даёт ~16 ГБ RAM. --expose-gc: prebuild сам освобождает тексты после сборки
         run: node --expose-gc prebuild.mjs
+
+      - name: Upload encrypted verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: depth-cost-verification
+          path: depth-audit.enc.json
+          retention-days: 1
+          if-no-files-found: error
