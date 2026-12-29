@@ -37,6 +37,7 @@ export async function privateSheets(google,sa,format){
   }while(pageToken);
   const missing=labels.filter((_,i)=>!found.has(i));
   if(missing.length) throw Error('Нет доступа Читатель: '+missing.join(', '));
+  console.log('Доступны все семь книг P&L');
   const tabs=new Map();
   for(const [i,spreadsheetId] of found){
     const {data}=await sheets.spreadsheets.get({spreadsheetId,fields:'sheets(properties(sheetId,title))'});
