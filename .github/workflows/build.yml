@@ -1,12 +1,15 @@
 name: Build model.json
 
 on:
+  push:
+    branches: [main]
+    paths: ['private-sheets.mjs']
   workflow_dispatch:          # кнопка «Run workflow»
   schedule:
     - cron: '0 5 * * 1'       # каждый понедельник, 05:00 UTC
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-model
@@ -18,18 +21,12 @@ jobs:
     timeout-minutes: 60      # страховка: зависший шаг убивается, а не висит 6 часов
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-
-      # кэш распакованных xlsx → csv (ключ по содержимому папки не годится:
-      # файлы на Drive, а не в репо → используем restore-keys и всегда дописываем)
-      - uses: actions/cache@v4
-        with:
-          path: cache
-          key: wbfin-csv-${{ github.run_id }}
-          restore-keys: wbfin-csv-
+          node-version: 22
 
       - name: Install deps
         run: npm install --no-save xlsx googleapis
@@ -38,9 +35,9 @@ jobs:
         env:
           GDRIVE_SA_JSON:   ${{ secrets.GDRIVE_SA_JSON }}
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
-          SHEET_CSV_URLS:   ${{ secrets.SHEET_CSV_URLS }}
+          PL_SHEETS_SA_JSON: ${{ secrets.PL_SHEETS_SA_JSON }}
           WBFIN_EF:         ${{ vars.WBFIN_EF }}         # поставить "1" на приоритете 3
           WORKER_URL:       ${{ vars.WORKER_URL }}       # https://pl-proxy.xxx.workers.dev
           WRITE_TOKEN:      ${{ secrets.WRITE_TOKEN }}   # токен записи модели в KV
-          NODE_OPTIONS: --max-old-space-size=7168 --expose-gc   # финотчёт EF >1,4 млн строк (~283 МБ) не влезал в 6 ГБ → OOM. Раннер даёт ~16 ГБ RAM. --expose-gc: prebuild сам освобождает тексты после сборки
-        run: node prebuild.mjs
+          NODE_OPTIONS: --max-old-space-size=7168   # финотчёт EF >1,4 млн строк (~283 МБ) не влезал в 6 ГБ → OOM. Раннер даёт ~16 ГБ RAM. --expose-gc: prebuild сам освобождает тексты после сборки
+        run: node --expose-gc prebuild.mjs

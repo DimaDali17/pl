@@ -55,11 +55,14 @@ async function load(){
     M.artByPaG=j.artByPaG||{};
     M.diag=j.diag||[];
     M.builtAt=j.builtAt;
+    const stamp=new Date(j.builtAt||NaN);
+    document.getElementById('clk').textContent=Number.isFinite(stamp.getTime()) ?
+      'Данные обновлены '+stamp.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' МСК' : 'Дата сборки неизвестна';
     applyCompany();
 
     document.getElementById('fYear').innerHTML=M.years.map(y=>`<option value="${y}">${y}</option>`).join('')+'<option value="0">За всё время</option>';
     refreshProductFilters();
-    loadProductGroups();
+    loadProductGroups(j.productGroups);
     monthsDone();
 
     ph.style.display='none';
@@ -91,6 +94,6 @@ function renderDiag(){
   d.innerHTML=h;
 }
 
-setInterval(()=>{const n=new Date();document.getElementById('clk').textContent=n.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});},1000);
+
 load();
 

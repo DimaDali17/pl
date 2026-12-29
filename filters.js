@@ -1,13 +1,13 @@
 /* Общие фильтры товара для всех вкладок. Группа = «Кратко» из номенклатуры
    монитора. Финансовая модель остаётся на уровне paG (предмет + глубина). */
-const NOMEN_URLS=["https://docs.google.com/spreadsheets/d/e/2PACX-1vRv2VuvAbmweu5Q_5cj-zoss2s3RoFMwKfK2z6tp22oG7FFfNGvoR8LYAyv56tvnvdJc6wouLBaYpph/pub?gid=612792464&single=true&output=csv","https://docs.google.com/spreadsheets/d/e/2PACX-1vS4upRNoJpKgaEClkUgzfEBePMDEIYNBNHGO-iV5wqa0lzZPh1wLKuRw-fC2XDyc-kixxFbq4nPbKh9/pub?gid=612792464&single=true&output=csv"];
+
 const FILTER_TYPES=['subject','group','article'];
 const FILTER_LABELS={subject:'Предмет',group:'Группа',article:'Артикул'};
 const FILTER_EMPTY={subject:'Все предметы',group:'Все группы',article:'Все артикулы'};
 const FILTER_NOGROUP='(без группы)';
 const FILTER_AMBIGUOUS='(несколько групп)';
 const filterState=new Map();
-let nomenGroups=new Map(), nomenStatus='loading', filterCatalog=new Map(), nomenLoading=null;
+let nomenGroups=new Map(), nomenStatus='loading', filterCatalog=new Map();
 const filterNorm=s=>String(s??'').trim().toLowerCase();
 const filterArtNorm=s=>filterNorm(s).replace(/[авеёкмнорстух]/g,c=>({'а':'a','в':'b','е':'e','ё':'e','к':'k','м':'m','н':'h','о':'o','р':'p','с':'c','т':'t','у':'y','х':'x'})[c]);
 function selections(){
@@ -158,19 +158,9 @@ function renderProductFilters(){
 }
 function applyProductFilters(){renderProductFilters();render();}
 function refreshProductFilters(){buildFilterCatalog();renderProductFilters();}
-async function loadProductGroups(){
-  if(nomenLoading)return nomenLoading;
-  nomenLoading=(async()=>{
-    const result=await Promise.allSettled(NOMEN_URLS.map(async url=>{
-      const r=await fetch(url,{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('HTTP '+r.status);
-      return parseNomenGroups(await r.text());
-    }));
-    nomenGroups=new Map();
-    for(const x of result)if(x.status==='fulfilled')for(const [a,g] of x.value)if(!nomenGroups.has(a))nomenGroups.set(a,g);
-    const ok=result.filter(x=>x.status==='fulfilled').length;
-    nomenStatus=ok===result.length?'ready':ok?'partial':'error';
-    if(M.loaded){refreshProductFilters();if(anyProductFilter())render();}
-  })();
-  return nomenLoading;
+function loadProductGroups(entries){
+  nomenGroups=new Map(Array.isArray(entries)?entries:[]);
+  nomenStatus=nomenGroups.size?'ready':'error';
+  if(M.loaded){refreshProductFilters();if(anyProductFilter())render();}
 }
 document.addEventListener('click',e=>{if(!e.target.closest('.product-field'))closeFilterLists();});

@@ -5,7 +5,6 @@
    ENV:
      GDRIVE_SA_JSON    JSON сервисного аккаунта (целиком, одной строкой)
      GDRIVE_FOLDER_ID  id папки pl-sources (внутри подпапки EF/ и EZFR/)
-     SHEET_CSV_URLS    JSON: {"report":"https://…/pub?output=csv", "rashod":"…", …}
      WBFIN_EF          "1" — подключить лист wbfin_ef (пока EF на старой схеме → не нужно)
      PL_LOCAL_DIR      локальный тест: путь к папке с EF/ и EZFR/ вместо Drive
    ═══════════════════════════════════════════════════════════════ */
@@ -19,7 +18,6 @@ import * as XLSX from 'xlsx';
 const ROOT      = process.cwd();   /* Actions запускает из корня репо; скрипт может лежать где угодно */
 const CACHE_DIR = path.join(ROOT, 'cache');
 const CACHE_VER = 'v12';   /* поднять при любом изменении WBFIN_COLS — иначе кэш отдаст старые CSV */
-const OUT_FILE  = path.join(ROOT, 'data', 'model.json');
 
 /* Только эти колонки едут дальше: 19 из 84.
    Экономит кэш и RAM при обработке одного отчёта.
@@ -140,8 +138,8 @@ const isEnglishFormat = header => header.some(h => norm(h) === norm('Subject')) 
 
 const norm = s => String(s ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[«»"']/g, '').trim();
 
-const log  = (...a) => console.log('•', ...a);
-const warn = (...a) => console.log('⚠', ...a);
+const log = (...a) => { if (!/[₽]|https?:|@/.test(a.join(' '))) console.log('•', ...a); };
+const warn = () => {};
 const die  = m => { console.error('✖ ' + m); process.exit(1); };
 
 /* ═══════════ CSV ═══════════ */
@@ -428,17 +426,35 @@ async function buildWbfin(files, co) {
 }
 
 /* ═══════════ СПРАВОЧНИКИ ИЗ GOOGLE SHEETS ═══════════ */
-async function fetchSheets() {
-  const urls = JSON.parse(process.env.SHEET_CSV_URLS || '{}');
-  const texts = {};
-  await Promise.all(Object.entries(urls).map(async ([k, url]) => {
-    if (!url) return;
-    const r = await fetch(url, { redirect: 'follow' });
-    if (!r.ok) die(`лист «${k}»: HTTP ${r.status}`);
-    texts[k] = await r.text();
-    log(`лист ${k}: ${(Buffer.byteLength(texts[k]) / 1e6).toFixed(2)} МБ`);
-  }));
-  return texts;
+import { privateSheets } from './private-sheets.mjs';
+function catalogGroups(csv){
+  const parseCSV=vm.runInNewContext(fs.readFileSync(srcPath('parsers.js'),'utf8')+'\n;parseCSV');
+  const filterNorm=s=>String(s??'').trim().toLowerCase();
+const filterArtNorm=s=>filterNorm(s).replace(/[авеёкмнорстух]/g,c=>({'а':'a','в':'b','е':'e','ё':'e','к':'k','м':'m','н':'h','о':'o','р':'p','с':'c','т':'t','у':'y','х':'x'})[c]);
+  function parseNomenGroups(csv){
+  const rows=parseCSV(csv); if(!rows.length)throw Error('Пустой справочник');
+  const headers=rows[0].map(h=>filterNorm(h.replace(/^\uFEFF/,'')));
+  const find=(...names)=>names.map(n=>headers.indexOf(n)).find(i=>i>=0)??-1;
+  const ai=find('артикул поставщика','артикул продавца','артикул'),gi=find('кратко','группа');
+  if(ai<0||gi<0)throw Error('Нет колонок «Артикул» / «Кратко»');
+  const map=new Map();
+  for(const r of rows.slice(1)){
+    const a=filterArtNorm(r[ai]),g=String(r[gi]||'').trim();
+    if(a&&g&&!map.has(a))map.set(a,g); // как в мониторе: первая непустая группа
+  }
+  return map;
+}
+  return parseNomenGroups(csv);
+}
+
+async function fetchSheets(){
+  const {google}=await import('googleapis');
+  const sa=JSON.parse(process.env.PL_SHEETS_SA_JSON || process.env.GDRIVE_SA_JSON);
+  if(sa.client_email==='pl-builder@pl-dashboard-502313.iam.gserviceaccount.com')log('Google: pl-builder');
+  else if(sa.client_email==='easyform-monitor@easyform-hub.iam.gserviceaccount.com')log('Google: easyform-monitor');
+  else log('Google: другой аккаунт P&L');
+  try {return await privateSheets(google,sa,toCSV);}
+  catch(e){die(e.message.startsWith('Нет доступа Читатель:')||e.message.startsWith('Нет вкладки ') ? e.message : 'Google Sheets API HTTP '+(Number(e.response?.status)||'error')+' '+(e.response?.data?.error?.errors?.[0]?.reason||''));}
 }
 
 /* ═══════════ ЗАПУСК model.js В NODE ═══════════ */
@@ -483,7 +499,7 @@ async function diagnoseDrive() {
   const { google } = await import('googleapis');
   const sa = JSON.parse(process.env.GDRIVE_SA_JSON);
   console.log(`\n── Диагностика Drive ──`);
-  console.log(`Сервисный аккаунт: ${sa.client_email}`);
+  
   const auth = new google.auth.GoogleAuth({ credentials: sa, scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
   const drive = google.drive({ version: 'v3', auth });
   const root = process.env.GDRIVE_FOLDER_ID;
@@ -540,13 +556,18 @@ async function diagnoseDrive() {
 }
 
 /* ═══════════ MAIN ═══════════ */
+process.on('uncaughtException',()=>die('Сборка остановлена: ошибка источника или модели'));
 const t0 = Date.now();
+const texts = await fetchSheets();
+const groups=catalogGroups(texts.art);
+for(const [key,value] of catalogGroups(texts.art2)) if(!groups.has(key))groups.set(key,value);
+if (!groups.size) die('Нет групп');
+if (process.env.CHECK_SHEETS === '1') process.exit(0);
 const files = await listSources();
 log(`источников на Диске: ${files.length}`);
 if (!files.length) await diagnoseDrive();
 checkCrossCompanyReports(files);
 
-const texts = await fetchSheets();
 texts.wbfin_ezfr = await buildWbfin(files, 'EZFR');
 /* EF на финотчёте WB. Отключается через WBFIN_EF=0 — откатывает EF на report+log. */
 if (process.env.WBFIN_EF !== '0') texts.wbfin_ef = await buildWbfin(files, 'EF');
@@ -586,41 +607,13 @@ for (const co of ['EF', 'EZFR']) {
   const vykr = ob.reduce((s, r) => s + (r.vykr || 0), 0);
   if (!komSum) continue;
   const drift = otherSum / komSum;
-  log(`${co}: выручка ${R(vykr)} ₽ · комиссия ${R(komSum)} ₽ · нераспознано ${R(otherSum)} ₽ (${(drift * 100).toFixed(2)}%)`);
-
-  if (drift > 0.001) {
-    /* где именно расходится: по годам, затем по месяцам худшего года */
-    const acc = (rows) => rows.reduce((a, r) => ({
-      vykr: a.vykr + (r.vykr || 0), kom: a.kom + (r.kom || 0),
-      comp: a.comp + (r.vv || 0) + (r.vvNds || 0) + (r.ekvair || 0) + (r.pvz || 0),
-      other: a.other + (r.komOther || 0),          /* СО ЗНАКОМ */
-      abs: a.abs + Math.abs(r.komOther || 0),
-    }), { vykr: 0, kom: 0, comp: 0, other: 0, abs: 0 });
-
-    const years = [...new Set(ob.map(r => r.y))].sort();
-    console.log(`   ${co}: нераспознанная комиссия по годам (знак: + = kom больше суммы компонент):`);
-    for (const y of years) {
-      const b = acc(ob.filter(r => r.y === y));
-      if (!b.kom && !b.abs) continue;
-      const p = b.kom ? b.abs / b.kom * 100 : 0;
-      console.log(`     ${y}: ${(b.other >= 0 ? '+' : '') + R(b.other)} ₽ из ${R(b.kom)} ₽ (${p.toFixed(2)}%)`);
-    }
-    const worstY = years.map(y => [y, acc(ob.filter(r => r.y === y)).abs]).sort((a, b) => b[1] - a[1])[0][0];
-    const months = [...new Set(ob.filter(r => r.y === worstY).map(r => r.m))].sort((a, b) => a - b);
-    const worstM = months.map(m => [m, acc(ob.filter(r => r.y === worstY && r.m === m)).abs]).sort((a, b) => b[1] - a[1])[0][0];
-    const b = acc(ob.filter(r => r.y === worstY && r.m === worstM));
-    console.log(`   Худший месяц ${worstM}.${worstY} — обе стороны уравнения:`);
-    console.log(`     ВБ реализовал (vykr):        ${R(b.vykr).padStart(14)} ₽`);
-    console.log(`     К перечислению (vykr − kom): ${R(b.vykr - b.kom).padStart(14)} ₽`);
-    console.log(`     kom = vykr − К перечислению: ${R(b.kom).padStart(14)} ₽`);
-    console.log(`     ВВ+НДС+эквайринг+ПВЗ:        ${R(b.comp).padStart(14)} ₽   ← должно совпасть с kom`);
-    console.log(`     расхождение:                 ${R(b.other).padStart(14)} ₽`);
-  }
-  if (drift > (+(process.env.KOM_TOL ?? 0.01))) die(`${co}: разложение комиссии не сходится — см. разбивку выше`);
+  log(co + ': проверка комиссии');
+  if (drift > (+(process.env.KOM_TOL ?? 0.01))) die(co + ': превышен порог комиссии');
 }
 
 /* CONS не пишем: это конкатенация трёх — фронт соберёт сам, экономим ~половину файла */
 const out = {
+  productGroups: Array.from(groups),
   builtAt: new Date().toISOString(),
   co: { EF: M.co.EF, EZFR: M.co.EZFR, OZON: M.co.OZON },
   artByPaG: M.artByPaG,
@@ -634,14 +627,13 @@ const payload = JSON.stringify(out);
    через воркер по паролю. */
 const WORKER_URL = process.env.WORKER_URL;   /* https://pl-proxy.xxx.workers.dev */
 const WRITE_TOKEN = process.env.WRITE_TOKEN;
-log(`ЗАЛИВКА: WORKER_URL=${WORKER_URL ? 'задан ('+WORKER_URL+')' : 'ПУСТО'} · WRITE_TOKEN=${WRITE_TOKEN ? 'задан ('+WRITE_TOKEN.length+' симв)' : 'ПУСТО'}`);
+
 if (WORKER_URL && WRITE_TOKEN) {
   const u = WORKER_URL.replace(/\/$/, '') + '/?data=model';
-  log(`заливаю модель в ${u} …`);
+  log('Обновление защищённой модели');
   const r = await fetch(u, { method: 'PUT', headers: { 'X-Write-Token': WRITE_TOKEN, 'Content-Type': 'application/json' }, body: payload });
-  const txt = await r.text();
-  if (!r.ok) die(`заливка модели не удалась: HTTP ${r.status} — ${txt.slice(0, 300)}`);
-  log(`✓ модель залита в воркер (KV): ${(payload.length / 1e6).toFixed(2)} МБ · ответ: ${txt.slice(0, 150)}`);
+  if (!r.ok) die('Ошибка записи модели: HTTP '+r.status);
+  log('Модель записана');
 } else {
   die('WORKER_URL или WRITE_TOKEN не заданы — модель некуда заливать. Проверьте, что build.yml их пробрасывает и переменные добавлены в GitHub.');
 }
