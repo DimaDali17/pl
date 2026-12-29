@@ -1,0 +1,31 @@
+name: Read-only authorized tab inventory
+on:
+  push:
+    branches: [main]
+    paths: ['depth-inventory.mjs']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save googleapis
+      - name: Read existing authorized tab headers
+        env:
+          PL_SHEETS_SA_JSON: ${{ secrets.PL_SHEETS_SA_JSON }}
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+          SHEET_CSV_URLS: ${{ secrets.SHEET_CSV_URLS }}
+        run: node depth-inventory.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tab-inventory-encrypted
+          path: depth-inventory.enc.json
+          retention-days: 1
+          if-no-files-found: error
